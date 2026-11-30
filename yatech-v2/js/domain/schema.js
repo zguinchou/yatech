@@ -605,6 +605,12 @@ export function nouvelleFacture(champs) {
     emiseLe: null,
     echeanceLe: null,
     reglements: [],          // [{ id, quand, montant, mode, note }]
+    /* L'acompte que le DEVIS avait demandé. Information, pas déduction : un
+       acompte demandé n'est pas un acompte reçu, et le déduire d'office
+       ferait sous-facturer. Il sert à ne pas oublier de l'encaisser — ou de
+       l'enregistrer s'il l'a déjà été. Une fois couvert par les règlements,
+       il ne se rappelle plus à personne. */
+    acompteDemande: 0,
     /* EBP tient la facturation officielle. Ici on garde le lien : le numéro
        qu'EBP a donné, et la date où on lui a passé l'information. */
     ebp: null,

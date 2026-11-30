@@ -26,8 +26,16 @@ export function versCsv(lignes, options) {
     const t = String(v);
     /* Un texte qui commence par =, +, - ou @ est interprété comme une formule
        par les tableurs. On le neutralise : un client nommé « =DUPONT » ne doit
-       pas déclencher un calcul chez le comptable. */
-    const sur = /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+       pas déclencher un calcul chez le comptable.
+
+       Mais un NOMBRE NÉGATIF commence par un tiret, et ce n'est pas une
+       formule : c'est un avoir, une remise, une sortie de stock. Neutralisé,
+       « -500 » arrivait chez le comptable en cellule de texte — il ne
+       s'additionne plus, et la colonne des totaux est fausse sans que rien ne
+       le signale. On laisse donc passer ce qui est un nombre écrit
+       normalement, et on neutralise tout le reste. */
+    const estUnNombre = /^-?\d+([.,]\d+)?$/.test(t);
+    const sur = (!estUnNombre && /^[=+\-@\t\r]/.test(t)) ? "'" + t : t;
     return new RegExp('["\\r\\n' + sep + ']').test(sur) ? '"' + sur.replace(/"/g, '""') + '"' : sur;
   };
   return (o.sansBom ? '' : BOM)

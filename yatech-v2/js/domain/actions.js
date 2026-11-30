@@ -561,6 +561,14 @@ export function creerFacture(dossierId, champs) {
     if (d.factureId) return lit.facture(e, d.factureId);   // jamais deux fois
 
     const r = e.reglages;
+
+    /* Le dernier devis accepté sert de référence : c'est ce que le client a
+       signé, et c'est ce qu'on doit pouvoir lui remontrer. On le cherche
+       AVANT de fabriquer la facture, parce qu'il porte une chose qu'elle doit
+       savoir : l'acompte qui avait été demandé. */
+    const accepte = (e.devis || []).filter(x => x.dossierId === d.id && x.statut === 'accepte')
+      .sort((a, b) => (b.repondeLe || 0) - (a.repondeLe || 0))[0];
+
     const f = nouvelleFacture(Object.assign({
       numero: prochainNumero(e, 'facture'),
       dossierId: d.id,
@@ -569,13 +577,10 @@ export function creerFacture(dossierId, champs) {
       lignes: figerLignes(d.lignes),
       remiseGlobale: d.remiseGlobale,
       statut: 'attente',
-      echeanceLe: plusJours(Date.now(), nombre(r.delaiPaiement, 30))
+      echeanceLe: plusJours(Date.now(), nombre(r.delaiPaiement, 30)),
+      acompteDemande: accepte ? nombre(accepte.acompte, 0) : 0
     }, champs));
 
-    /* Le dernier devis accepté sert de référence : c'est ce que le client a
-       signé, et c'est ce qu'on doit pouvoir lui remontrer. */
-    const accepte = (e.devis || []).filter(x => x.dossierId === d.id && x.statut === 'accepte')
-      .sort((a, b) => (b.repondeLe || 0) - (a.repondeLe || 0))[0];
     if (accepte) f.devisId = accepte.id;
 
     e.factures.push(f);

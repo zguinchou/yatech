@@ -28,6 +28,31 @@ const pile = [];               // pour annuler
 const pileRefaire = [];
 const PILE_MAX = 30;
 
+/*
+ * Chaque pas d'annulation est une COPIE ENTIÈRE du document. Trente pas, dans
+ * un garage qui range ses photos de dégâts dans l'état, c'est trente fois
+ * plusieurs mégaoctets retenus en mémoire pour toujours — sur la tablette de
+ * l'atelier, l'onglet finit par être tué par le système, et l'écriture en
+ * attente part avec lui.
+ *
+ * Compter les gestes est donc le mauvais compte : c'est le poids qui pèse. On
+ * garde autant de pas que le budget le permet, et toujours au moins trois —
+ * trois annulations sur un gros document valent mieux que trente sur rien.
+ * Un petit garage garde ses trente ; un garage chargé en photos en garde
+ * quelques-unes, ce qui est exactement le bon arbitrage.
+ */
+const PILE_OCTETS_MAX = 8 * 1024 * 1024;
+const PILE_MINI = 3;
+
+function degraisserLaPile() {
+  if (pile.length > PILE_MAX) pile.shift();
+  let poids = 0;
+  for (const pas of pile) poids += pas.doc.length;
+  while (pile.length > PILE_MINI && poids > PILE_OCTETS_MAX) {
+    poids -= pile.shift().doc.length;
+  }
+}
+
 /* Chaque onglet a son nom : c'est ce qui permet d'ignorer ses propres échos. */
 const MOI_ONGLET = id('tab');
 let canal = null;
@@ -94,7 +119,7 @@ export function maj(quoi, faire, opts) {
 
   if (avant) {
     pile.push({ quoi, doc: avant });
-    if (pile.length > PILE_MAX) pile.shift();
+    degraisserLaPile();
     pileRefaire.length = 0;    // on repart d'une nouvelle branche d'histoire
   }
 

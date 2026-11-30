@@ -398,7 +398,13 @@ export function editeurLignes(o) {
               : (p.type === 'electro' ? 'electro' : (p.type === 'forfait' ? 'forfait' : 'mo'));
             const l = nouvelleLigne({
               type, ref: p.code, libelle: p.libelle, detail: p.detail || '',
-              prestationId: p.id, unite: type === 'mo' ? 'h' : 'u'
+              prestationId: p.id, unite: type === 'mo' ? 'h' : 'u',
+              /* La remise de la fiche client, comme `act.ajouterPrestation` la
+                 pose sur un dossier. Sans elle ici, la MÊME prestation n'avait
+                 pas le même prix selon l'écran qui l'ajoutait : remisée depuis
+                 le dossier, plein tarif depuis l'éditeur de lignes du devis.
+                 Deux documents pour une seule voiture, deux montants. */
+              remise: nombre(ctx && ctx.remiseClient, 0)
             });
             /* Une main-d'œuvre sans prix fixé se facture au temps : la quantité
                est le nombre d'heures, le prix unitaire le taux horaire. */

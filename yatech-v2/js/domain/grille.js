@@ -25,7 +25,7 @@
 
 import { prixPrestation, contexte } from './calculs.js';
 import { emballer, deballer as deballerBrut } from '../core/codec.js';
-import { nombre } from '../core/util.js';
+import { nombre, cts } from '../core/util.js';
 
 export const VERSION_GRILLE = 2;
 
@@ -56,8 +56,24 @@ export function preparerGrille(e, client) {
     familles.get(f).push([
       p.code || '',
       p.libelle || '',
-      prixPrestation(p, ctx),
-      nombre(p.temps, 0),
+      /* La remise de la fiche confrère, appliquée ICI.
+
+         Sa page lui dit « Remise confrère — 5 % — déjà comprise dans les prix
+         ci-dessous ». Elle ne l'était pas : `prixPrestation` n'applique que la
+         remise pro générale des réglages. Le confrère chiffrait son client sur
+         60 €, le dossier sortait à 57 €, et le seul écran qui affirmait que la
+         remise était comprise était celui qui ne l'appliquait pas.
+
+         On l'applique donc au prix qui voyage, exactement comme le dossier
+         l'appliquera sur la ligne : le prix qu'il lit est le prix qui sera
+         facturé. C'est la seule version de cette phrase qui soit vraie. */
+      cts(prixPrestation(p, ctx) * (1 - nombre(client && client.remise, 0) / 100)),
+      /* Le réglage « Afficher le temps de main-d'œuvre » est une promesse de
+         discrétion, pas un cache d'écran : le lien est lisible par qui le
+         tient. Éteint, le temps ne part donc pas du tout — sinon un `atob`
+         sur l'adresse rendrait la liste complète des heures facturées, à des
+         confrères qui sont aussi des concurrents. */
+      reg.temps === false ? 0 : nombre(p.temps, 0),
       /* Modèle 2 : le confrère doit savoir ce qui n'est pas homologué route
          AVANT de le demander — c'est lui qui rendra la voiture à son client. */
       p.horsRoute ? 1 : 0

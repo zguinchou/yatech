@@ -115,10 +115,44 @@
 @media (pointer: coarse) {
   .filtre { height: 40px; padding: 0 var(--e-4); }
 
-  .segments button { min-height: 38px; padding: 0 var(--e-4); }
+  /* Un interrupteur segmenté est l'aiguillage principal d'un écran — « Liste
+     ou tableau », « par emplacement ou par référence ». On le touche souvent,
+     il mérite la pleine hauteur. Ses segments se touchent par construction :
+     c'est un seul contrôle, comme un bouton radio, et l'œil le lit ainsi. */
+  .segments button { min-height: 44px; padding: 0 var(--e-4); }
+
+  /* Les trois boutons du coin haut — recherche, alertes, compte — étaient à
+     4 px l'un de l'autre. Trois cibles de 44 px collées, en haut d'un écran
+     tenu d'une main : c'est le voisin qu'on attrape. */
+  .barre__outils { gap: var(--e-2); }
+
+  /* « Sortir une unité » et « entrer une unité » sont deux gestes OPPOSÉS,
+     posés côte à côte dans une ligne de stock. À 4 px d'écart et avec des
+     gants, une faute de pouce fait mentir l'inventaire — et personne ne s'en
+     aperçoit avant le prochain comptage. */
+  .stock-plusmoins { gap: var(--e-3); }
 
   .bt--s { min-height: 38px; padding: 0 var(--e-3); }
   .bt--icone.bt--s { width: 38px; }
+
+  /* La règle, en une phrase : un bouton pleine taille est fait pour un
+     doigt, un petit vit dans une ligne qui fait déjà sa hauteur.
+     Donc 44 px — le plancher d'Apple, celui qu'il faut avec des gants — pour
+     tout ce qui n'est pas marqué .bt--s. Les raccourcis de l'accueil, « ce
+     qu'on fait dix fois par jour », en font partie. Les .bt--s restent à 38 :
+     posés dans une ligne de liste de 56 px, c'est la ligne qui rattrape le
+     geste, et les gonfler ferait tenir deux fois moins de dossiers à l'écran. */
+  .bt:not(.bt--s) { min-height: 44px; }
+
+  /* Les boutons sans texte sont les plus durs à viser : rien à lire pour
+     corriger son geste, et ils vivent souvent dans un coin de l'écran, là où
+     le pouce arrive de travers. 44 px est le plancher d'Apple, et c'est ce
+     qu'il faut avec des gants. Les petits (.bt--s), posés dans une ligne de
+     liste serrée, gardent 38 : la ligne entière fait 56 et sert de garde-fou.
+     Ceux de la barre du haut — menu, recherche, alertes, compte — sont les
+     quatre plus sollicités de l'outil : ils passent à 44 carré. */
+  .bt--icone:not(.bt--s) { width: 44px; min-height: 44px; }
+  .barre__outils .bt, .barre .bt--icone { min-width: 44px; min-height: 44px; }
 
   .recherche__vider { width: 38px; height: 38px; right: 3px; }
 

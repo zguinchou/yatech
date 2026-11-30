@@ -42,6 +42,25 @@ function compiler(r) {
 }
 
 /** Lit l'adresse actuelle et en tire chemin, paramètres et question. */
+/*
+ * `decodeURI` LÈVE sur une séquence d'échappement incomplète — « %E0%A4%A »
+ * au lieu de « %E0%A4%A1 ». Et un lien se fait tronquer tout le temps : une
+ * messagerie coupe une ligne, un copier-coller s'arrête un caractère trop
+ * tôt, un QR code est lu de travers. Le lien d'un confrère est le cas le plus
+ * exposé : toute la grille tarifaire voyage dans l'adresse.
+ *
+ * Laissée libre, cette erreur partait avant la première peinture : l'écran
+ * d'attente restait pour toujours, et RECHARGER N'Y CHANGEAIT RIEN puisque
+ * l'adresse abîmée était toujours là. Il fallait la corriger à la main dans
+ * la barre du navigateur — autrement dit, sur un téléphone, l'outil était
+ * mort. On préfère un chemin illisible, qui tombe sur « cet écran n'existe
+ * pas » avec un bouton pour rentrer.
+ */
+function decoderDouce(texte, entier) {
+  try { return entier ? decodeURI(texte) : decodeURIComponent(texte); }
+  catch (e) { return texte; }
+}
+
 function lireAdresse() {
   let brut = location.hash || '#/';
   if (brut[0] === '#') brut = brut.slice(1);
@@ -54,7 +73,7 @@ function lireAdresse() {
     const p = new URLSearchParams(brut.slice(coupe + 1));
     for (const [k, v] of p) query[k] = v;
   }
-  return { chemin: decodeURI(chemin), query, brut };
+  return { chemin: decoderDouce(chemin, true), query, brut };
 }
 
 function apparier(chemin) {
@@ -62,7 +81,7 @@ function apparier(chemin) {
     const m = r.regex.exec(chemin);
     if (!m) continue;
     const params = {};
-    r.noms.forEach((n, i) => { params[n] = decodeURIComponent(m[i + 1] || ''); });
+    r.noms.forEach((n, i) => { params[n] = decoderDouce(m[i + 1] || '', false); });
     return { route: r, params };
   }
   return null;

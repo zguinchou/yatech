@@ -20,7 +20,7 @@
    ========================================================================== */
 
 import { emballer, deballer } from '../core/codec.js';
-import { nombre, plaqueNue } from '../core/util.js';
+import { nombre, plaqueNue, borne } from '../core/util.js';
 
 export const VERSION_DEMANDE = 1;
 
@@ -56,6 +56,53 @@ export function preparerDemande(d) {
   };
 }
 
+/*
+ * LA FRONTIÈRE DE CONFIANCE est ici, pas dans `preparerDemande`.
+ *
+ * `preparerDemande` borne tout — mais elle tourne sur le téléphone du
+ * CONFRÈRE. Le code n'est pas chiffré, c'est écrit noir sur blanc dans
+ * codec.js : n'importe qui peut fabriquer son propre contenu et le préfixer
+ * de la marque. Ce qui entre doit donc repasser par les mêmes bornes, sinon
+ * une prestation qui n'est pas une liste fait échouer l'aperçu du collage en
+ * silence, et vingt mille prestations fabriquent un créneau de huit cents
+ * jours qui s'affiche sur chaque jour du planning pendant deux ans.
+ *
+ * Deux ans et trois mois, exactement — c'est `Math.max(30, 20000 * 60)`
+ * minutes dans actions.js. Mieux vaut border ici.
+ */
+const ANNEE = 365 * 86400000;
+
+function borner(d) {
+  const o = d && typeof d === 'object' ? d : {};
+  const jour = nombre(o.j, 0);
+  /* Une date hors de [il y a un an, dans deux ans] n'est pas une date : on la
+     jette, et la réception retombe sur « demain » comme pour une demande sans
+     jour souhaité. */
+  const maintenant = Date.now();
+  const jourTenable = jour > maintenant - ANNEE && jour < maintenant + 2 * ANNEE;
+
+  return {
+    v: nombre(o.v, 1),
+    q: nombre(o.q, 0),
+    ci: String(o.ci || '').slice(0, 40),
+    cn: String(o.cn || '').slice(0, 80),
+    ve: String(o.ve || '').slice(0, 80),
+    im: plaqueNue(o.im || ''),
+    j: jourTenable ? jour : 0,
+    h: borne(nombre(o.h, 0), 0, 1439),
+    t: String(o.t || '').slice(0, 600),
+    te: String(o.te || '').slice(0, 25),
+    p: (Array.isArray(o.p) ? o.p : []).slice(0, 20).map((x) => {
+      const l = Array.isArray(x) ? x : [];
+      return [
+        String(l[0] || '').slice(0, 12),
+        String(l[1] || '').slice(0, 70),
+        nombre(l[2], 0)
+      ];
+    })
+  };
+}
+
 /** Le code à coller dans le message. */
 export async function emballerDemande(d) {
   return MARQUE + await emballer(preparerDemande(d));
@@ -78,8 +125,7 @@ export async function deballerDemande(texte) {
   const d = await deballer(m[0]);
   if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
   if (nombre(d.v, 0) > VERSION_DEMANDE) return null;
-  if (!Array.isArray(d.p)) d.p = [];
-  return d;
+  return borner(d);
 }
 
 /** Le message lisible, celui que le confrère envoie vraiment. */

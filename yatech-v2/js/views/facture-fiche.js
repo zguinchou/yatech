@@ -23,7 +23,7 @@ import { modale, confirmer, demander, menu, message, messageErreur, vide } from 
 import { maj } from '../core/store.js';
 import { copier } from '../core/fichiers.js';
 import * as fmt from '../core/fmt.js';
-import { borne, jour0, ecartJours, pluriel } from '../core/util.js';
+import { borne, jour0, ecartJours, pluriel, nombre } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import * as ebp from '../domain/ebp.js';
@@ -340,6 +340,10 @@ function panneauReglements(ecran, f) {
       h('div.jauge' + (ton ? '.jauge--' + ton : ''),
         h('i', { style: { width: Math.round(part * 100) + '%' } }))
     ]),
+    /* L'acompte demandé au devis : s'il n'est pas couvert, on le rappelle
+       ici et nulle part ailleurs. C'est le seul endroit où quelqu'un regarde
+       ce qui a été encaissé, donc le seul où l'oubli se répare. */
+    rappelAcompte(ecran, f, t),
     regles.length
       ? h('div.liste', regles.map(r => ligneReglement(ecran, f, r)))
       : h('div.panneau__corps', h('div.petit.faible.centre',
@@ -374,18 +378,52 @@ function ligneReglement(ecran, f, r) {
 }
 
 /**
+ * Le rappel de l'acompte demandé au devis.
+ *
+ * Un acompte demandé n'est pas un acompte reçu : on ne le déduit donc PAS du
+ * reste dû — ce serait facturer moins que ce qui est dû. On se contente de le
+ * dire, tant que les règlements ne le couvrent pas, avec le bouton qui
+ * l'enregistre d'un geste. Dès qu'il est couvert, la ligne disparaît : un
+ * rappel qui reste après coup devient du bruit, et le bruit, on l'ignore.
+ */
+function rappelAcompte(ecran, f, t) {
+  const demande = nombre(f.acompteDemande, 0);
+  if (demande <= 0.005) return null;
+  if (t.regle >= demande - 0.005) return null;
+
+  return h('div.panneau__corps', h('div.bandeau.bandeau--alerte', [
+    icone('info'),
+    h('div.grandit', [
+      h('b', 'Acompte de ' + fmt.euros(demande) + ' demandé au devis'),
+      h('div.petit', t.regle > 0.005
+        ? 'Seuls ' + fmt.euros(t.regle) + ' sont enregistrés. S’il a été versé, '
+          + 'enregistrez-le : il ne se déduit pas tout seul.'
+        : 'Rien n’est encore enregistré. S’il a été versé, enregistrez-le ; '
+          + 'sinon, c’est le moment de le demander.')
+    ]),
+    h('button.bt.bt--contour.bt--s', {
+      type: 'button',
+      onclick: () => modaleReglement(ecran, f, demande - t.regle)
+    }, 'Enregistrer')
+  ]));
+}
+
+/**
  * La modale d'encaissement : le client est au comptoir, la carte à la main.
  * Le montant est pré-rempli avec le reste dû parce que c'est le cas neuf fois
  * sur dix, et retaper un montant au centime près fait des fautes de frappe.
+ * `propose` permet de pré-remplir autre chose — l'acompte qui manque, par
+ * exemple, quand on vient du rappel.
  */
-function modaleReglement(ecran, f) {
+function modaleReglement(ecran, f, propose) {
   const e = ecran.etat;
   const t = totauxDe(e, f);
   const reste = Math.max(0, t.reste);
+  const prerempli = nombre(propose, 0) > 0 ? Math.min(nombre(propose, 0), reste) : reste;
 
   const montant = champ({
     type: 'euros', etiquette: 'Montant encaissé', unite: '€',
-    valeur: fmt.montant(reste, 2), autofocus: true
+    valeur: fmt.montant(prerempli, 2), autofocus: true
   });
   const mode = champ({
     type: 'liste', etiquette: 'Mode de règlement', valeur: 'cb',

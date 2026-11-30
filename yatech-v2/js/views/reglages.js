@@ -143,13 +143,25 @@ function panneau(titre, enfants, aide) {
 
 /** Une ligne de réglage : libellé + explication à gauche, contrôle à droite. */
 function ligne(titre, aide, controle, taille) {
+  const action = h('div.reglage-ligne__action.reglages__ctrl'
+    + (taille ? '.reglages__ctrl--' + taille : ''), controle);
+
+  /* Un interrupteur n'a pas de texte écrit dessus : sans nom, il est muet
+     pour qui navigue au clavier ou fait lire l'écran. Le titre de la ligne
+     EST son nom — on le pose ici, une fois, plutôt que de compter sur chaque
+     appel pour y penser. */
+  if (typeof titre === 'string') {
+    action.querySelectorAll('button:not([aria-label]):not([title])').forEach((bt) => {
+      if (!(bt.textContent || '').trim()) bt.setAttribute('aria-label', titre);
+    });
+  }
+
   return h('div.reglage-ligne', [
     h('div.reglage-ligne__texte', [
       h('b', titre),
       aide ? h('small', aide) : null
     ]),
-    h('div.reglage-ligne__action.reglages__ctrl'
-      + (taille ? '.reglages__ctrl--' + taille : ''), controle)
+    action
   ]);
 }
 

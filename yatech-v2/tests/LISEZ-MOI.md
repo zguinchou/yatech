@@ -1,0 +1,46 @@
+# Les essais de Yatech
+
+Deux familles, deux rôles.
+
+## Les essais de calcul — rapides, sans navigateur
+
+```
+node tests/verifs.mjs     # le contrat de données, les codecs, les sélecteurs
+node tests/metier.mjs     # les règles du métier : TVA, remises, créneaux, stock
+```
+
+Ils tournent en deux secondes et ne demandent rien d'installé. Ce sont eux
+qu'on relance après chaque modification.
+
+## Les essais d'écran — un vrai navigateur
+
+```
+node tests/navigateur/tous.mjs              # les quatre suites
+node tests/navigateur/tous.mjs confrere     # une seule
+```
+
+| Suite | Ce qu'elle garde |
+|---|---|
+| `ecrans` | les 23 écrans s'ouvrent, ne débordent pas, n'affichent ni « undefined » ni bouton muet |
+| `telephone` | 390 × 844 en tactile : rien ne déborde, les cibles atteignent leur plancher, deux voisines ne se touchent pas |
+| `confrere` | l'aller-retour complet avec un garage partenaire, et ce qu'un code forgé ne doit pas pouvoir faire |
+| `argent` | une prestation a le même prix depuis le dossier, depuis le devis et dans la grille du confrère ; un acompte demandé ne se déduit jamais tout seul |
+| `solidite` | une adresse abîmée ne tue pas le démarrage, la pile d’annulation a un budget, le CSV ne transforme pas un montant négatif en texte |
+| `paquet` | le fichier unique démarre sur le garage, accents compris |
+
+Ils ont besoin de Playwright et d'un Chromium, posés sur la machine et non
+dans le dépôt : le socle les trouve tout seul (`tests/navigateur/base.mjs`).
+Le projet reste sans aucune dépendance — il n'y a ni `package.json` ni
+`node_modules`.
+
+Chaque suite ouvre son propre serveur sur un port choisi par le système, sème
+le jeu de démonstration dans une base neuve, et coupe tout accès vers
+l'extérieur : les résultats sont les mêmes hors ligne, et aucune erreur réseau
+ne vient se mêler aux vraies.
+
+## Pourquoi ils sont dans le dépôt
+
+Ils y ont été remis après avoir été perdus : ils vivaient dans un dossier de
+travail temporaire, qu'un redémarrage a effacé. Deux cent cinquante
+vérifications d'écran disparues d'un coup. Un essai qui n'est pas versionné
+avec le code qu'il garde n'est pas un essai, c'est un souvenir.

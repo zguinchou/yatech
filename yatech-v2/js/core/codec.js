@@ -37,11 +37,43 @@ async function comprimer(octets) {
   } catch (e) { return null; }
 }
 
+/*
+ * Ce qui arrive d'un confrère n'est pas forcément ce que nous avons emballé.
+ *
+ * Le gzip comprime un texte répétitif au millième : cinquante kilo-octets
+ * collés dans « Coller une demande » peuvent en déplier quarante millions.
+ * Lus d'un coup par `arrayBuffer()`, ils sont alloués d'un coup — l'onglet
+ * se bloque, puis le navigateur le tue, en emportant l'écriture en attente.
+ * Et comme l'aperçu du collage se relance à chaque frappe, il suffit de
+ * corriger un caractère pour recommencer.
+ *
+ * On lit donc par morceaux, et on s'arrête net au-delà de la taille qu'une
+ * vraie charge peut atteindre. Un mégaoctet, c'est déjà deux cents fois la
+ * plus grosse grille tarifaire que l'outil sache produire.
+ */
+const PLAFOND_DEPLIE = 1024 * 1024;
+
 async function decomprimer(octets) {
   if (typeof DecompressionStream === 'undefined') return null;
   try {
     const flux = new Blob([octets]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(flux).arrayBuffer());
+    const lecteur = flux.getReader();
+    const bouts = [];
+    let total = 0;
+    for (;;) {
+      const { value, done } = await lecteur.read();
+      if (done) break;
+      total += value.length;
+      if (total > PLAFOND_DEPLIE) {
+        try { await lecteur.cancel(); } catch (e) { /* déjà fini */ }
+        return null;
+      }
+      bouts.push(value);
+    }
+    const tout = new Uint8Array(total);
+    let ou = 0;
+    for (const bout of bouts) { tout.set(bout, ou); ou += bout.length; }
+    return tout;
   } catch (e) { return null; }
 }
 
@@ -57,7 +89,10 @@ export async function emballer(objet) {
 /** Déballe ce qu'`emballer` a produit. Rend null si ce n'en est pas. */
 export async function deballer(charge) {
   const t = String(charge || '').trim();
-  if (t.length < 2) return null;
+  /* Une charge se colle dans un SMS : au-delà de quelques milliers de
+     caractères, ce n'est plus une grille ni une demande. La borne du haut
+     coûte une comparaison et évite de dérouler du gzip étranger pour rien. */
+  if (t.length < 2 || t.length > 16000) return null;
   try {
     const octets = deB64url(t.slice(1));
     const brut = t[0] === 'z' ? await decomprimer(octets) : octets;
