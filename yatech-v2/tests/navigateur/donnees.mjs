@@ -185,6 +185,58 @@ try {
   b.dit(survit.focus, 'et le clavier n’a pas été coupé');
   await autre.close();
 
+  /* --- 5. une feuille où l'on a écrit ne se ferme pas par mégarde ------- */
+  b.groupe('Une feuille où l’on a écrit ne se ferme pas par mégarde');
+  /* Sur un téléphone tenu d'une main, un pouce qui effleure le bord pendant
+     qu'on fait défiler la feuille tombe sur le voile. Avant, la feuille se
+     fermait et tout ce qui avait été saisi partait, sans un mot. */
+  await aller(banc, '/');
+  const ouvrirFeuille = () => page.evaluate(async () => {
+    const { modale } = await import('/js/core/ui.js');
+    const { h } = await import('/js/core/dom.js');
+    modale({
+      titre: 'Essai',
+      corps: h('div', h('textarea.saisie', { id: 'essai-note', rows: 3 })),
+      actions: [{ texte: 'Fermer', valeur: null }]
+    });
+  });
+
+  await ouvrirFeuille();
+  await page.waitForTimeout(400);
+  b.dit(await page.locator('.modale').count() === 1, 'la feuille est ouverte');
+
+  /* Rien de tapé : le toucher à côté ferme, comme avant. */
+  await page.locator('.masque').first().click({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(400);
+  b.dit(await page.locator('.modale').count() === 0,
+    'rien de tapé : toucher à côté ferme, comme avant');
+
+  /* Quelque chose de tapé : le geste est ignoré, et on dit pourquoi. */
+  await ouvrirFeuille();
+  await page.waitForTimeout(400);
+  await page.locator('#essai-note').fill('Turbo HS, à revoir avec le client');
+  await page.locator('.masque').first().click({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(500);
+  b.dit(await page.locator('.modale').count() === 1,
+    'quelque chose de tapé : la feuille reste ouverte');
+  b.dit(await page.locator('#essai-note').inputValue() === 'Turbo HS, à revoir avec le client',
+    'et la saisie est intacte');
+  const explique = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+  b.dit(/commencé à saisir/.test(explique), 'l’outil explique quoi faire',
+    explique.slice(0, 90));
+
+  /* Échap non plus ne doit pas jeter la saisie. */
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  b.dit(await page.locator('.modale').count() === 1, 'Échap non plus ne la jette pas');
+
+  /* Le bouton, lui, ferme : fermer sans enregistrer reste possible, mais il
+     faut le vouloir. */
+  await page.locator('.modale button').last().click();
+  await page.waitForTimeout(400);
+  b.dit(await page.locator('.modale').count() === 0,
+    'le bouton ferme : il faut le vouloir, pas l’effleurer');
+
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur l’ensemble');
 

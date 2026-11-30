@@ -154,18 +154,59 @@ export function modale(o) {
     resoudre(valeur);
   }
 
-  /* Toucher à côté ferme, sauf si la fenêtre demande une réponse. */
+  /*
+   * UNE FEUILLE OÙ L'ON A ÉCRIT NE SE FERME PAS PAR MÉGARDE.
+   *
+   * Toucher à côté ferme : c'est le bon geste, et il faut le garder. Mais sur
+   * un téléphone tenu d'une main, un pouce qui effleure le bord de l'écran
+   * pendant qu'on fait défiler la feuille tombe sur le voile — et tout ce qui
+   * avait été saisi partait, sans un mot, sans rien pour le récupérer.
+   *
+   * On ne pose donc pas une question de plus : on distingue les deux cas. Rien
+   * de tapé, le geste ferme comme avant. Quelque chose de tapé, le geste est
+   * ignoré et on dit pourquoi — fermer sans enregistrer reste possible, mais
+   * il faut le vouloir et appuyer sur le bouton qui le dit.
+   */
+  const valeursDeDepart = new Map();
+  function noterLesValeurs() {
+    valeursDeDepart.clear();
+    for (const champ of boite.querySelectorAll('input, textarea, select')) {
+      valeursDeDepart.set(champ, champ.type === 'checkbox' || champ.type === 'radio'
+        ? String(champ.checked) : String(champ.value));
+    }
+  }
+  function aDeLaSaisie() {
+    for (const [champ, depart] of valeursDeDepart) {
+      if (!champ.isConnected) continue;
+      const vu = champ.type === 'checkbox' || champ.type === 'radio'
+        ? String(champ.checked) : String(champ.value);
+      if (vu !== depart) return true;
+    }
+    return false;
+  }
+  /* Après la peinture, pour que les valeurs posées par l'écran soient là. */
+  requestAnimationFrame(noterLesValeurs);
+
+  function fermerSiRienDeTape() {
+    if (opts.collante === true) return;
+    if (!aDeLaSaisie()) { fermer(null); return; }
+    message('Vous avez commencé à saisir. Utilisez un bouton de la fenêtre pour '
+      + 'fermer — votre saisie reste là.');
+  }
+
   masque.addEventListener('mousedown', (e) => {
-    if (e.target === masque && opts.collante !== true) fermer(null);
+    if (e.target === masque) fermerSiRienDeTape();
   });
 
-  const fiche = { fermer, boite, opts };
+  const fiche = { fermer, fermerSiRienDeTape, boite, opts };
   ouvertes.push(fiche);
 
   const rendreFocus = document.activeElement;
   document.body.style.overflow = 'hidden';
   calque.appendChild(masque);
-  glisserPourFermer(boite, () => fermer(null));
+  /* Le glissement vers le bas court le même risque que le toucher à côté : on
+     le fait passer par la même porte. */
+  glisserPourFermer(boite, fermerSiRienDeTape);
 
   /* Le premier champ prend la main : sur ordinateur on tape tout de suite.
      Sur téléphone on s'abstient, sinon le clavier recouvre la fenêtre avant
@@ -190,7 +231,10 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Escape') {
     e.preventDefault();
-    derniere.fermer(null);
+    /* La même porte que le toucher à côté : Échap est un geste franc, mais il
+       se tape aussi par réflexe, et il ne doit pas plus jeter une saisie. */
+    if (derniere.fermerSiRienDeTape) derniere.fermerSiRienDeTape();
+    else derniere.fermer(null);
     return;
   }
   if (e.key !== 'Tab') return;

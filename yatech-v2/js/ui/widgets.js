@@ -603,6 +603,62 @@ export function barreRecherche(o) {
 export { vide } from '../core/ui.js';
 
 /* ==========================================================================
+   PLAFOND D'AFFICHAGE
+   --------------------------------------------------------------------------
+   Une liste de garage grandit sans fin : deux mille clients, trois mille
+   véhicules, deux mille factures au bout de cinq ans. Peintes en entier, ces
+   listes mettent cinquante mille nœuds dans la page, et chaque lettre tapée
+   dans la recherche les refait toutes — on a mesuré jusqu'à deux secondes et
+   demie par frappe. L'écran devient inutilisable au moment précis où il sert
+   le plus.
+
+   Or personne ne lit deux mille lignes : on cherche, ou on suit un ordre. On
+   en peint donc un paquet, on dit combien il en reste, et on laisse le choix
+   d'en voir plus. C'est déjà ce que fait l'accueil ; ici, c'est écrit une
+   fois pour les quatre écrans qui en ont besoin — un plafond réglé à quatre
+   endroits différents finit par être quatre plafonds différents.
+   ========================================================================== */
+
+/**
+ * @param {number} depart combien de lignes on peint d'emblée
+ * @param {number} pas    de combien le bouton « en voir plus » avance
+ */
+export function plafonneur(depart, pas) {
+  const d = nombre(depart, 200) || 200;
+  const p = nombre(pas, 300) || 300;
+  let plafond = d;
+
+  return {
+    /* À remettre à chaque recherche : on cherche pour réduire une liste, pas
+       pour la dérouler. */
+    remettre() { plafond = d; },
+    montre(liste) {
+      const l = Array.isArray(liste) ? liste : [];
+      return l.length > plafond ? l.slice(0, plafond) : l;
+    },
+    /** Le pied de liste, ou null s'il n'y a rien de caché. */
+    pied(total, refaire) {
+      const reste = nombre(total, 0) - plafond;
+      if (reste <= 0) return null;
+      return h('div.panneau__pied.pile-s.centre', [
+        h('div.petit.faible', reste + (reste > 1 ? ' de plus ne sont pas affichées' : ' de plus n’est pas affichée')
+          + ' — affinez la recherche, ou :'),
+        h('div.rang.centre.enroule', [
+          h('button.bt.bt--contour.bt--s', {
+            type: 'button',
+            onclick: () => { plafond += p; if (refaire) refaire(); }
+          }, 'En voir ' + Math.min(reste, p) + ' de plus'),
+          h('button.bt.bt--nu.bt--s', {
+            type: 'button',
+            onclick: () => { plafond = nombre(total, 0); if (refaire) refaire(); }
+          }, 'Tout afficher (' + nombre(total, 0) + ')')
+        ])
+      ]);
+    }
+  };
+}
+
+/* ==========================================================================
    FIL DES ÉVÉNEMENTS
    ========================================================================== */
 

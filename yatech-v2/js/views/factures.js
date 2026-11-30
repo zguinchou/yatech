@@ -31,7 +31,8 @@ import { totaux } from '../domain/calculs.js';
 import { MODES_REGLEMENT } from '../domain/schema.js';
 import { telechargerFactures } from '../domain/ebp.js';
 import {
-  enTete, indic, filtres, barreRecherche, plaque, pastilleFacture, champ, menuEnvoi
+  enTete, indic, filtres, barreRecherche, plaque, pastilleFacture, champ, menuEnvoi,
+  plafonneur
 } from '../ui/widgets.js';
 
 /* « À facturer » recouvre deux réalités que le garagiste vit comme une seule :
@@ -65,6 +66,10 @@ export function peindre(ctx) {
   const zoneFiltres = h('div');
   const zoneAFacturer = h('div');
   const zoneListe = h('div');
+  /* Deux mille factures peintes en entier font cinquante-quatre mille nœuds
+     dans la page. On en montre un paquet : la plus récente est en haut, et
+     c'est celle dont on parle au téléphone. */
+  const plafond = plafonneur(150, 250);
 
   /* Les totaux d'une facture coûtent une boucle sur ses lignes. On les calcule
      une fois par peinture, pas à chaque frappe dans la barre de recherche. */
@@ -102,7 +107,8 @@ export function peindre(ctx) {
        dessous un grand panneau « il n'y a rien » : il y a quelque chose. */
     const sectionPorte = dossiers.length && FILTRES_AVEC_DOSSIERS.includes(filtre);
     poser(zoneListe, liste.length
-      ? tableau(liste, requete, refaireTout)
+      ? [tableau(plafond.montre(liste), requete, refaireTout),
+        plafond.pied(liste.length, refaireListe)]
       : (sectionPorte ? null : rienTrouve(e, requete, filtre)));
   }
 
@@ -137,7 +143,7 @@ export function peindre(ctx) {
       barreRecherche({
         valeur: requete,
         exemple: 'Numéro, numéro EBP, client, plaque…',
-        surChangement: (v) => { requete = v; refaireListe(); }
+        surChangement: (v) => { requete = v; plafond.remettre(); refaireListe(); }
       }),
       zoneFiltres,
       zoneAFacturer,
@@ -170,9 +176,17 @@ function preparer(e) {
     return grilles.get(clientId);
   };
 
+  /* Un annuaire par identifiant, construit UNE fois.
+     `lit.client` et `lit.vehicule` parcourent la liste entière à chaque appel.
+     Appelés une fois par facture, cela fait deux mille parcours de deux mille
+     clients et de trois mille véhicules à chaque peinture : dix millions de
+     comparaisons pour retrouver des fiches qu'on pouvait indexer d'un coup. */
+  const annuaire = new Map((e.clients || []).map(c => [c.id, c]));
+  const parc = new Map((e.vehicules || []).map(v => [v.id, v]));
+
   return (e.factures || []).map(f => {
-    const c = f.clientId ? lit.client(e, f.clientId) : null;
-    const v = f.vehiculeId ? lit.vehicule(e, f.vehiculeId) : null;
+    const c = f.clientId ? (annuaire.get(f.clientId) || null) : null;
+    const v = f.vehiculeId ? (parc.get(f.vehiculeId) || null) : null;
     const t = totaux(f, grilleDe(f.clientId));
 
     /* Le même calcul que les alertes du tableau de bord : une facture ne doit

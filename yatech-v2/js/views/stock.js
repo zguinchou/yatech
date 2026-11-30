@@ -29,7 +29,7 @@ import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import { nouvellePiece, ETATS_COMMANDE } from '../domain/schema.js';
 import { prixConseille, marge } from '../domain/calculs.js';
-import { enTete, champ, grilleChamps, barreRecherche, filtres } from '../ui/widgets.js';
+import { enTete, champ, grilleChamps, barreRecherche, filtres, plafonneur } from '../ui/widgets.js';
 import { imprimerEtiquettes } from './impression.js';
 
 /* Les trois états d'une pièce. Le schéma les range en clés (`occasion`), les
@@ -44,6 +44,12 @@ const ETATS = {
    le champ accepte n'importe quoi d'autre. */
 const UNITES = ['u', 'L', 'kg', 'm', 'paire', 'lot', 'jeu'];
 
+/* Une ligne de stock est large : huit colonnes, des étiquettes, deux boutons.
+   On en peint moins d'un coup que sur une liste simple. L'inventaire, lui,
+   n'est jamais plafonné : on compte tout, c'est son métier. */
+const LIGNES_DUN_COUP = 150;
+const LIGNES_DE_PLUS = 250;
+
 /* ==========================================================================
    L'ÉCRAN
    ========================================================================== */
@@ -56,6 +62,7 @@ export function peindre(ctx) {
      directement sur ce qui manque, sans avoir à recliquer. */
   let filtre = String((ctx.query && ctx.query.filtre) || 'tout');
   let vue = 'liste';
+  const plafond = plafonneur(LIGNES_DUN_COUP, LIGNES_DE_PLUS);
 
   /* L'inventaire vit le temps de la visite : les quantités comptées restent
      ici, en dehors de l'état, tant qu'on n'a pas validé. Repeindre la liste
@@ -104,7 +111,7 @@ export function peindre(ctx) {
   const zoneRecherche = barreRecherche({
     valeur: requete,
     exemple: 'Référence, code-barres, désignation, marque, emplacement, modèle…',
-    surChangement: (v) => { requete = v; refaireListe(); }
+    surChangement: (v) => { requete = v; plafond.remettre(); refaireListe(); }
   });
   const saisieRecherche = zoneRecherche.querySelector('input');
 
@@ -128,15 +135,19 @@ export function peindre(ctx) {
     poser(zoneFiltres, filtres(compteursFiltres(e, base), filtre,
       (cle) => { filtre = cle; refaireListe(); }));
 
-    const trie = base.filter(gardeDe(filtre, e)).sort(comparateur(requete));
+    const trie = triees(base.filter(gardeDe(filtre, e)), requete);
+    /* L'inventaire compte tout : on ne lui cache aucune ligne. */
+    const montrees = enInventaire ? trie : plafond.montre(trie);
+    const reste = trie.length - montrees.length;
 
     poser(zoneOutils, [
       h('div.segments', [
         segment('Liste', 'liste', vue, (v) => { vue = v; refaireListe(); }),
         segment('Par emplacement', 'lieux', vue, (v) => { vue = v; refaireListe(); })
       ]),
-      enInventaire ? null : h('span.petit.faible.coupe',
-        pluriel(trie.length, 'pièce affichée', 'pièces affichées'))
+      enInventaire ? null : h('span.petit.faible.coupe', reste > 0
+        ? montrees.length + ' affichées sur ' + trie.length
+        : pluriel(trie.length, 'pièce affichée', 'pièces affichées'))
     ]);
 
     poser(zoneCorps, [
@@ -147,9 +158,10 @@ export function peindre(ctx) {
       }) : null,
       trie.length
         ? (vue === 'lieux'
-            ? vueEmplacements(e, trie, cadre)
-            : tableau(e, trie, requete, { enInventaire, comptes }, cadre))
-        : rienTrouve(e, requete, filtre, refaireListe)
+            ? vueEmplacements(e, montrees, cadre)
+            : tableau(e, montrees, requete, { enInventaire, comptes }, cadre))
+        : rienTrouve(e, requete, filtre, refaireListe),
+      enInventaire ? null : plafond.pied(trie.length, refaireListe)
     ]);
   }
 
@@ -297,6 +309,21 @@ function piecesRetenues(e, requete) {
  * l'ordre des rayons — on la lit debout devant les étagères, et ce qui n'a pas
  * d'emplacement tombe à la fin, là où ça se voit.
  */
+/**
+ * Trie en calculant la note UNE fois par pièce.
+ *
+ * Un comparateur qui appelle noteDe() refait le calcul à chaque comparaison,
+ * soit de l'ordre de n·log n fois au lieu de n : sur trois mille pièces, c'est
+ * trente mille notes calculées pour trois mille utiles, à chaque frappe.
+ */
+function triees(liste, requete) {
+  if (!requete) return liste.slice().sort(comparateur(null));
+  return liste
+    .map(p => ({ p, n: noteDe(p, requete) }))
+    .sort((a, b) => b.n - a.n || compareTexte(a.p.libelle, b.p.libelle))
+    .map(x => x.p);
+}
+
 function comparateur(requete) {
   if (requete) return (a, b) => noteDe(b, requete) - noteDe(a, requete)
     || compareTexte(a.libelle, b.libelle);

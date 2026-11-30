@@ -23,7 +23,7 @@ import {
 import * as lit from '../domain/selecteurs.js';
 import { nouveauVehicule, PROTOCOLES } from '../domain/schema.js';
 import {
-  enTete, champ, grilleChamps, plaque, barreRecherche, filtres, choixClient
+  enTete, champ, grilleChamps, plaque, barreRecherche, filtres, choixClient, plafonneur
 } from '../ui/widgets.js';
 
 /* Le schéma range l'énergie et la boîte sous forme de clés : les libellés
@@ -65,6 +65,9 @@ export function peindre(ctx) {
   const racine = h('div.pile');
   const zoneFiltres = h('div');
   const zoneListe = h('div');
+  /* Trois mille véhicules peints en entier font cinquante mille nœuds dans
+     la page. On en montre un paquet, et on dit ce qui reste. */
+  const plafond = plafonneur(200, 300);
 
   /* Le rang du dernier passage se calcule une fois par peinture : sans cette
      table, chaque ligne relirait tous les dossiers du garage. */
@@ -86,7 +89,11 @@ export function peindre(ctx) {
     const f = FILTRES.find(x => x.cle === filtre) || FILTRES[0];
     const liste = base.filter(v => f.garde(v, e, auGarage)).sort(comparateur(tri, sens, passages));
     poser(zoneListe, liste.length
-      ? tableau(e, liste, requete, passages, { tri, sens, surTri: changerTri })
+      ? [
+        tableau(e, plafond.montre(liste), requete, passages,
+          { tri, sens, surTri: changerTri }),
+        plafond.pied(liste.length, refaireListe)
+      ]
       : rienTrouve(e, requete, filtre, refaireTout));
   }
 
@@ -126,7 +133,7 @@ export function peindre(ctx) {
       h('div.vehicules-chercher', barreRecherche({
         valeur: requete,
         exemple: 'Plaque, marque, modèle, moteur, VIN, propriétaire, calculateur…',
-        surChangement: (v) => { requete = v; refaireListe(); }
+        surChangement: (v) => { requete = v; plafond.remettre(); refaireListe(); }
       })),
       h('div.vehicules-outils', [
         zoneFiltres,

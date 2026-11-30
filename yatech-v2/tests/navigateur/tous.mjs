@@ -22,6 +22,7 @@ const SUITES = [
   ['argent', 'un prix, trois écrans, le même montant'],
   ['donnees', 'ce qui ne doit jamais se perdre'],
   ['solidite', 'ce qui casse quand la réalité ne coopère pas'],
+  ['echelle', 'le garage dans cinq ans : 10 000 fiches'],
   ['paquet', 'le fichier unique s’ouvre vraiment']
 ];
 

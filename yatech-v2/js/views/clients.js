@@ -29,7 +29,7 @@ import * as lit from '../domain/selecteurs.js';
 import { nouveauClient } from '../domain/schema.js';
 import { codeEbp, telechargerClients } from '../domain/ebp.js';
 import {
-  enTete, champ, grilleChamps, plaque, barreRecherche, filtres, lienTel
+  enTete, champ, grilleChamps, plaque, barreRecherche, filtres, lienTel, plafonneur
 } from '../ui/widgets.js';
 
 /* Le schéma range la civilité en texte libre : les choix courants sont ici,
@@ -75,6 +75,9 @@ export function peindre(ctx) {
   const racine = h('div.pile');
   const zoneFiltres = h('div');
   const zoneListe = h('div');
+  /* Deux mille clients peints en entier font trente-sept mille nœuds dans la
+     page, refaits à chaque lettre tapée. On en montre un paquet. */
+  const plafond = plafonneur(200, 300);
 
   /* Ces trois tables coûtent chacune un parcours complet des dossiers, des
      véhicules et des factures. On les monte une fois par peinture : sans
@@ -107,7 +110,11 @@ export function peindre(ctx) {
     visibles = base.filter(c => f.garde(c, dus)).sort(comparateur(tri, sens, passages, dus));
 
     poser(zoneListe, visibles.length
-      ? tableau(visibles, requete, { plaques, passages, dus }, { tri, sens, surTri: changerTri })
+      ? [
+        tableau(plafond.montre(visibles), requete, { plaques, passages, dus },
+          { tri, sens, surTri: changerTri }),
+        plafond.pied(visibles.length, refaireListe)
+      ]
       : rienTrouve(e, requete, filtre, refaireTout));
   }
 
@@ -161,7 +168,7 @@ export function peindre(ctx) {
       h('div.clients-chercher', barreRecherche({
         valeur: requete,
         exemple: 'Nom, société, téléphone, e-mail, ville, plaque…',
-        surChangement: (v) => { requete = v; refaireListe(); }
+        surChangement: (v) => { requete = v; plafond.remettre(); refaireListe(); }
       })),
       h('div.clients-outils', [
         zoneFiltres,
