@@ -23,6 +23,28 @@ const TIROIR_FICHIERS = 'fichiers';
 const CLE_ETAT = 'document';
 const CLE_SECOURS = 'yatech.etat';
 
+/*
+ * QUAND CHAQUE TIROIR A ÉTÉ ÉCRIT POUR LA DERNIÈRE FOIS.
+ *
+ * Il y a deux tiroirs : la base du navigateur, et localStorage quand elle
+ * refuse. On peut donc se retrouver avec DEUX documents, dont un seul est à
+ * jour — et sans date, rien ne permet de savoir lequel.
+ *
+ * C'est arrivé : la base se ferme à 14 h sur la tablette de l'atelier, tout
+ * l'après-midi s'écrit dans localStorage, et le lendemain matin la relecture
+ * préfère la base — le document de 14 h. L'après-midi avait disparu, la copie
+ * fraîche était toujours là, et personne ne l'aurait su.
+ *
+ * L'horodatage vit À CÔTÉ du document, pas dedans : un champ ajouté dans
+ * l'état passerait par normaliser() et pourrait s'y faire retirer, et la
+ * forme enregistrée dans les bases existantes ne doit pas changer. Absent, il
+ * vaut zéro — une base d'avant perd donc la comparaison, ce qui est le bon
+ * défaut : le tiroir daté est forcément plus récent qu'un tiroir qui ne
+ * datait rien.
+ */
+const CLE_QUAND = 'enregistre';
+const CLE_SECOURS_QUAND = 'yatech.etat.quand';
+
 let base = null;          // la connexion IndexedDB, une fois ouverte
 let modeSecours = false;  // vrai si on écrit dans localStorage
 
@@ -100,20 +122,31 @@ function attendre(requete) {
 
 /** Relit le document complet. Rend null si rien n'a jamais été enregistré. */
 export async function lireEtat() {
+  /* On ouvre LES DEUX tiroirs et on garde le plus frais. S'arrêter au premier
+     qui répond, c'était perdre un après-midi de travail sans le dire. */
+  let deLaBase = null, baseQuand = 0;
   if (!modeSecours && base) {
     try {
       const { magasin } = await transaction(TIROIR_ETAT, 'readonly');
-      const doc = await attendre(magasin.get(CLE_ETAT));
-      if (doc) return doc;
+      deLaBase = await attendre(magasin.get(CLE_ETAT));
+      if (deLaBase) baseQuand = Number(await attendre(magasin.get(CLE_QUAND))) || 0;
     } catch (e) {
-      /* Base illisible en cours de route : on ne perd pas la main, on va voir
-         s'il reste quelque chose dans le tiroir de secours. */
+      /* Base illisible en cours de route : on ne perd pas la main, le tiroir
+         de secours a peut-être quelque chose. */
     }
   }
+
+  let deSecours = null, secoursQuand = 0;
   try {
     const brut = localStorage.getItem(CLE_SECOURS);
-    return brut ? JSON.parse(brut) : null;
-  } catch (e) { return null; }
+    if (brut) {
+      deSecours = JSON.parse(brut);
+      secoursQuand = Number(localStorage.getItem(CLE_SECOURS_QUAND)) || 0;
+    }
+  } catch (e) { deSecours = null; }
+
+  if (deLaBase && deSecours) return secoursQuand > baseQuand ? deSecours : deLaBase;
+  return deLaBase || deSecours;
 }
 
 /** Enregistre le document complet. Rend true si l'écriture a bien eu lieu. */
@@ -122,6 +155,7 @@ export async function ecrireEtat(doc) {
     try {
       const { t, magasin } = await transaction(TIROIR_ETAT, 'readwrite');
       magasin.put(doc, CLE_ETAT);
+      magasin.put(Date.now(), CLE_QUAND);
       await new Promise((ok, non) => {
         t.oncomplete = ok;
         t.onerror = () => non(t.error);
@@ -136,6 +170,9 @@ export async function ecrireEtat(doc) {
   }
   try {
     localStorage.setItem(CLE_SECOURS, JSON.stringify(doc));
+    /* La date après le document : si le document n'a pas pu s'écrire, on ne
+       veut pas d'une date qui prétende le contraire. */
+    try { localStorage.setItem(CLE_SECOURS_QUAND, String(Date.now())); } catch (e2) {}
     return true;
   } catch (e) {
     return false;   // plus de place nulle part : l'appelant doit le dire

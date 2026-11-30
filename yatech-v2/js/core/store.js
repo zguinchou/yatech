@@ -44,6 +44,11 @@ const PILE_MAX = 30;
 const PILE_OCTETS_MAX = 8 * 1024 * 1024;
 const PILE_MINI = 3;
 
+/* Une rafale de frappe ne mérite qu'une photo : deux secondes, c'est la pause
+   qu'on fait en cherchant son mot. */
+const SAISIE_PHOTO_MS = 2000;
+let dernierePhoto = 0;
+
 function degraisserLaPile() {
   if (pile.length > PILE_MAX) pile.shift();
   let poids = 0;
@@ -102,8 +107,16 @@ export function maj(quoi, faire, opts) {
      que le garage a quelques centaines de dossiers — et le champ de saisie
      sait déjà annuler tout seul. On ne photographie que les gestes nommés,
      sauf si l'appelant demande explicitement le contraire. */
-  const photographier = o.annulable === undefined ? !!quoi : o.annulable !== false;
+  /* Un geste nommé est toujours photographié. Un geste de saisie l'est aussi,
+     mais au plus une fois par rafale : sans aucune photo, la pile gardait un
+     instantané d'AVANT la saisie, et « Annuler » y revenait en bloc — le
+     constat de l'atelier et les deux photos du turbo partaient avec l'étape
+     qu'on voulait corriger. Mieux vaut reculer d'une rafale de frappe que
+     l'effacer. */
+  const rafale = !quoi && Date.now() - dernierePhoto > SAISIE_PHOTO_MS;
+  const photographier = o.annulable === undefined ? (!!quoi || rafale) : o.annulable !== false;
   const avant = photographier ? JSON.stringify(S.etat) : null;
+  if (avant) dernierePhoto = Date.now();
 
   let retour;
   try {
@@ -118,7 +131,7 @@ export function maj(quoi, faire, opts) {
   }
 
   if (avant) {
-    pile.push({ quoi, doc: avant });
+    pile.push({ quoi: quoi || 'Saisie', doc: avant });
     degraisserLaPile();
     pileRefaire.length = 0;    // on repart d'une nouvelle branche d'histoire
   }
@@ -231,6 +244,43 @@ function prevenir(detail) {
 let ecritureEnCours = null;
 let echecSignale = false;
 
+/*
+ * LE TEXTE QUI N'EST PAS ENCORE DANS L'ÉTAT.
+ *
+ * Un champ ne remonte sa valeur qu'au « change », c'est-à-dire quand il perd
+ * le focus (voir ui/widgets.js). Tant que le curseur clignote dedans, ce qui
+ * est tapé n'existe QUE dans le DOM : ni dans l'état, ni sur le disque. Un
+ * repeint le reconstruit depuis l'état, donc vide, et sans un mot.
+ *
+ * Deux chemins tombaient dans ce trou :
+ *
+ *   - l'onglet qu'on balaie hors de l'écran sur un téléphone : « pagehide »
+ *     enregistrait consciencieusement un état qui ne contenait pas les trois
+ *     lignes de constat qu'on venait d'écrire ;
+ *   - un autre onglet qui enregistre : on relisait sa version et on
+ *     repeignait, et le textarea se reconstruisait vide.
+ *
+ * Vider le champ actif force le « change » — blur() le déclenche de façon
+ * synchrone, donc le maj() part avant la suite. Savoir qu'une saisie est en
+ * cours sert là où voler le focus serait pire que la staleté : couper le
+ * clavier de quelqu'un en pleine phrase, c'est une autre façon de lui faire
+ * perdre son texte.
+ */
+function champActif() {
+  if (typeof document === 'undefined') return null;
+  const a = document.activeElement;
+  if (!a) return null;
+  const estUnChamp = /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable;
+  return estUnChamp ? a : null;
+}
+
+function viderLeChampActif() {
+  const a = champActif();
+  if (a && typeof a.blur === 'function') { try { a.blur(); } catch (e) { /* tant pis */ } }
+}
+
+const uneSaisieEstEnCours = () => !!champActif();
+
 const planifierEcriture = attend(() => { ecrire(); }, 400);
 
 export async function ecrire() {
@@ -244,6 +294,16 @@ export async function ecrire() {
       if (ok) {
         S.derniereEcriture = Date.now();
         echecSignale = false;
+        /* La base a pu se fermer en cours de journée — Safari le fait quand
+           l'onglet passe en arrière-plan, et un quota dépassé le fait aussi.
+           L'écriture continue alors dans le tiroir de secours, en silence :
+           le bandeau des réglages affirmait encore « tout est dans la base du
+           navigateur » pendant que plus rien n'y allait. On le dit, une fois,
+           au moment où ça arrive — c'est le moment où une sauvegarde compte. */
+        if (base.enSecours() && S.mode !== 'secours') {
+          S.mode = 'secours';
+          prevenir({ quoi: 'passage en secours', grave: true });
+        }
         diffuser();
       } else if (!echecSignale) {
         echecSignale = true;
@@ -254,7 +314,15 @@ export async function ecrire() {
       return ok;
     })
     .catch(() => { S.sale = true; return false; })
-    .finally(() => { ecritureEnCours = null; });
+    .finally(() => {
+      ecritureEnCours = null;
+      /* Une modification arrivée PENDANT cette écriture a consommé le minuteur
+         anti-rebond pour rien : ecrire() lui avait rendu la promesse en cours
+         et personne ne la replanifiait. Elle restait en mémoire jusqu'au geste
+         suivant — et si la tablette était verrouillée puis l'onglet tué avant,
+         elle était perdue. On reprend donc la main ici. */
+      if (S.sale) planifierEcriture();
+    });
 
   return ecritureEnCours;
 }
@@ -262,6 +330,12 @@ export async function ecrire() {
 /** Force l'écriture immédiate et attend qu'elle soit finie. */
 export async function ecrireMaintenant() {
   planifierEcriture.annule();
+  /* Ce qui est encore sous le curseur fait partie de ce qu'on enregistre. */
+  viderLeChampActif();
+  /* Et il faut attendre l'écriture en vol : sinon ecrire() rend la promesse de
+     l'état PRÉCÉDENT, et l'appelant — une restauration de sauvegarde, par
+     exemple — croit avoir enregistré ce qu'il vient de poser. */
+  if (ecritureEnCours) { try { await ecritureEnCours; } catch (e) { /* on réessaie */ } }
   S.sale = true;
   return ecrire();
 }
@@ -270,7 +344,12 @@ function brancherFermeture() {
   /* `pagehide` et `visibilitychange` sont les seuls signaux fiables sur
      téléphone : `beforeunload` ne se déclenche pas quand on balaie l'appli
      hors de l'écran. */
-  const vite = () => { if (S.sale) { planifierEcriture.annule(); ecrire(); } };
+  const vite = () => {
+    /* D'abord faire entrer dans l'état ce qui n'est encore que dans le champ :
+       sinon on enregistre une version sans le texte qu'on vient d'écrire. */
+    viderLeChampActif();
+    if (S.sale) { planifierEcriture.annule(); ecrire(); }
+  };
   window.addEventListener('pagehide', vite);
   window.addEventListener('beforeunload', vite);
   document.addEventListener('visibilitychange', () => { if (document.hidden) vite(); });
@@ -295,6 +374,12 @@ function brancherCanal(recettes) {
        recharge pas si on a soi-même des changements en attente — ce serait les
        écraser ; ils partiront d'abord, et l'autre onglet relira à son tour. */
     if (S.sale || ecritureEnCours) return;
+    /* Quelqu'un est en train d'écrire dans un champ. Relire et repeindre
+       maintenant reconstruirait ce champ depuis l'état — donc vide. On laisse
+       sa phrase tranquille : la version de l'autre onglet arrivera à son
+       prochain enregistrement, ou en changeant d'écran. Un chiffre périmé
+       pendant trente secondes vaut mieux qu'un constat perdu. */
+    if (uneSaisieEstEnCours()) return;
     try {
       const doc = await base.lireEtat();
       if (doc) {

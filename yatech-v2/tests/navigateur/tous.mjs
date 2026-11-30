@@ -20,6 +20,7 @@ const SUITES = [
   ['telephone', 'l’outil dans la main, debout dans l’atelier'],
   ['confrere', 'l’aller-retour avec un garage confrère'],
   ['argent', 'un prix, trois écrans, le même montant'],
+  ['donnees', 'ce qui ne doit jamais se perdre'],
   ['solidite', 'ce qui casse quand la réalité ne coopère pas'],
   ['paquet', 'le fichier unique s’ouvre vraiment']
 ];

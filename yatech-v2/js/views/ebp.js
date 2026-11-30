@@ -770,7 +770,18 @@ async function restaurer(e) {
 
   remplacer(doc, { neuf, normaliser });
   /* On force l'écriture avant de recharger : la sauvegarde différée n'aurait
-     pas le temps de se faire, et le rechargement relirait l'ancien état. */
-  try { await ecrireMaintenant(); } catch (err) { /* on recharge quand même */ }
+     pas le temps de se faire, et le rechargement relirait l'ancien état.
+
+     Et on regarde le résultat. `ecrireMaintenant` ne lève pas — le try/catch
+     ne servait à rien — il REND false quand la place manque partout. Recharger
+     là-dessus annulait la reprise en silence, juste après avoir promis que ce
+     fichier était « la seule façon de revenir en arrière ». */
+  const enregistre = await ecrireMaintenant();
+  if (!enregistre) {
+    messageErreur('La reprise n’a pas pu être enregistrée : la mémoire de l’appareil '
+      + 'est pleine. Rien n’a été rechargé — libérez de la place et recommencez. '
+      + 'Votre fichier est intact.', { duree: 0 });
+    return;
+  }
   location.reload();
 }

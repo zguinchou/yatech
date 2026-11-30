@@ -25,6 +25,7 @@ node tests/navigateur/tous.mjs confrere     # une seule
 | `telephone` | 390 × 844 en tactile : rien ne déborde, les cibles atteignent leur plancher, deux voisines ne se touchent pas |
 | `confrere` | l'aller-retour complet avec un garage partenaire, et ce qu'un code forgé ne doit pas pouvoir faire |
 | `argent` | une prestation a le même prix depuis le dossier, depuis le devis et dans la grille du confrère ; un acompte demandé ne se déduit jamais tout seul |
+| `donnees` | les quatre façons dont l'outil a perdu du travail : la copie périmée préférée à la fraîche, le champ sous le curseur jamais enregistré, « Annuler » qui mangeait le texte, l'autre onglet qui volait la phrase en cours |
 | `solidite` | une adresse abîmée ne tue pas le démarrage, la pile d’annulation a un budget, le CSV ne transforme pas un montant négatif en texte |
 | `paquet` | le fichier unique démarre sur le garage, accents compris |
 

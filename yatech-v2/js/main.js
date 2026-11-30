@@ -413,6 +413,18 @@ function brancherVerrou() {
 
 function surveillerEcritures() {
   ecoute((detail) => {
+    /* La base du navigateur s'est fermée en cours de journée : on écrit encore,
+       mais dans un tiroir plus petit et plus fragile. Ce n'est pas la même
+       chose qu'un disque plein, et ça ne se dit donc pas pareil. */
+    if (detail && detail.quoi === 'passage en secours') {
+      messageErreur('La base du navigateur s’est fermée. Vos données continuent de '
+        + 's’enregistrer, mais dans un espace plus petit et plus fragile. '
+        + 'Faites une sauvegarde maintenant.', {
+        duree: 0,
+        action: { texte: 'Sauvegarder', faire: () => coque.ouvrirTiroir() }
+      });
+      return;
+    }
     if (detail && detail.grave) {
       messageErreur('Impossible d’enregistrer : la mémoire de l’appareil est pleine. '
         + 'Faites une sauvegarde, puis libérez de la place.', {

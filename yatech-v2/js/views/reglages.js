@@ -1684,7 +1684,18 @@ async function sauvegarderMaintenant(refaire) {
  *  sont reconstruites depuis les nouvelles données, sans reste de l'ancienne. */
 async function reprendreAvec(doc) {
   remplacer(doc, { normaliser });
-  await ecrireMaintenant();
+  /* `ecrireMaintenant` ne lève jamais : il REND false quand il n'a pu écrire
+     ni dans la base, ni dans le tiroir de secours. Recharger sans regarder,
+     c'était revenir sur l'ancien document et faire croire que la restauration
+     n'avait pas marché — alors que c'est l'enregistrement qui a échoué, et que
+     le fichier, lui, était bon. Trois essais plus tard, on accuse le fichier. */
+  const ok = await ecrireMaintenant();
+  if (!ok) {
+    messageErreur('La restauration n’a pas pu être enregistrée : la mémoire de '
+      + 'l’appareil est pleine. Rien n’a été rechargé — libérez de la place, '
+      + 'puis recommencez. Votre fichier de sauvegarde est intact.', { duree: 0 });
+    return;
+  }
   location.reload();
 }
 
