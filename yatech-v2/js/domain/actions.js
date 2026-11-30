@@ -504,6 +504,12 @@ export function envoyerDevis(devisId) {
     if (!dv) return null;
     dv.statut = 'envoye';
     dv.envoyeLe = Date.now();
+    /* Le devis parti est un engagement de prix, TVA comprise : le TTC que le
+       client a sous les yeux doit rester celui-là, quoi qu'on règle ensuite. */
+    if (dv.tauxTva === null || dv.tauxTva === undefined) {
+      const ctx = lit.prixDe(e, dv.clientId);
+      dv.tauxTva = ctx.tvaApplicable ? nombre(ctx.tva, 0) : 0;
+    }
     dv.maj = Date.now();
     /* Le dossier passe en attente de réponse : c'est l'état réel, et le
        tableau de l'atelier doit le montrer sans qu'on y pense. */
@@ -597,6 +603,14 @@ export function emettreFacture(factureId) {
     f.statut = 'emise';
     f.emiseLe = Date.now();
     if (!f.echeanceLe) f.echeanceLe = plusJours(Date.now(), nombre(e.reglages.delaiPaiement, 30));
+    /* ÉMETTRE, C'EST FIGER. Le taux de TVA appartient désormais à cette
+       facture et non plus aux réglages : ce qui est parti chez le client et
+       dans EBP ne doit pas se recalculer parce qu'on a changé un réglage six
+       mois plus tard. */
+    if (f.tauxTva === null || f.tauxTva === undefined) {
+      const ctx = lit.prixDe(e, f.clientId);
+      f.tauxTva = ctx.tvaApplicable ? nombre(ctx.tva, 0) : 0;
+    }
     f.maj = Date.now();
     return f;
   }, { cible: { type: 'factures', id: factureId } });

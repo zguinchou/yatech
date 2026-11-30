@@ -24,7 +24,7 @@ import {
   versCsv, csvEnObjets, telecharger, nomDate, choisirFichier, lireTexte
 } from '../core/fichiers.js';
 import * as lit from '../domain/selecteurs.js';
-import { TYPES_LIGNE, nouvellePrestation } from '../domain/schema.js';
+import { TYPES_LIGNE, nouvellePrestation, MODIFICATIONS_ELECTRO } from '../domain/schema.js';
 import { contexte, prixPrestation } from '../domain/calculs.js';
 import { enTete, champ, grilleChamps, barreRecherche, filtres } from '../ui/widgets.js';
 
@@ -486,6 +486,12 @@ function menuLigne(ancre, e, p, apres) {
           libelle: (p.libelle || '') + ' (copie)',
           famille: p.famille, type: p.type, temps: p.temps,
           prixHT: p.prixHT, prixPro: p.prixPro, credits: p.credits,
+          /* Une copie qui perd ce que la prestation fait au boîtier est un
+             piège : elle ne serait plus reconnue comme facturant son programme,
+             et elle s'imprimerait sans la mention « hors route ». On duplique
+             la prestation, pas une partie d'elle. */
+          modifs: (p.modifs || []).slice(),
+          horsRoute: !!p.horsRoute,
           detail: p.detail, actif: p.actif
         });
         ajoute('prestations', copie, 'Prestation dupliquée');
@@ -600,6 +606,54 @@ function modalePrestation(e, existante, apres) {
     valeur: existante ? !!p.actif : true
   });
 
+  /*
+   * CE QUE CETTE PRESTATION FAIT AU BOÎTIER.
+   *
+   * Deux informations qui ne se réglaient nulle part et qui comptent toutes
+   * les deux au moment de facturer :
+   *
+   *  - les programmes qu'elle facture : c'est le fil entre ce qu'on a écrit
+   *    dans le calculateur et ce qui part sur la facture. Sans lui, un Stage 1
+   *    et un retrait FAP programmés le même matin se facturaient « une
+   *    reprogrammation », et personne ne le voyait ;
+   *  - « hors route » : la mention suit la prestation jusque sur la grille du
+   *    confrère et sur le document du client.
+   *
+   * Réservé aux prestations électroniques : un jeu de plaquettes ne touche
+   * aucun calculateur, et la question n'a pas à se poser.
+   */
+  const modifsChoisies = new Set((p.modifs || []).filter(k => !!MODIFICATIONS_ELECTRO[k]));
+  const puces = h('div.rang-s.enroule', Object.keys(MODIFICATIONS_ELECTRO).map((cle) => {
+    const def = MODIFICATIONS_ELECTRO[cle];
+    const bouton = h('button.etiq', {
+      type: 'button',
+      'aria-pressed': modifsChoisies.has(cle) ? 'true' : 'false',
+      title: def.route === false ? 'Pas homologué pour la voie publique' : ''
+    }, def.nom + (def.route === false ? ' ⚠' : ''));
+    if (modifsChoisies.has(cle)) bouton.classList.add('etiq--accent');
+    bouton.onclick = () => {
+      if (modifsChoisies.has(cle)) modifsChoisies.delete(cle);
+      else modifsChoisies.add(cle);
+      bouton.classList.toggle('etiq--accent', modifsChoisies.has(cle));
+      bouton.setAttribute('aria-pressed', modifsChoisies.has(cle) ? 'true' : 'false');
+    };
+    return bouton;
+  }));
+
+  const horsRoute = champ({
+    type: 'coche', etiquette: 'Pas homologué pour la voie publique',
+    valeur: !!p.horsRoute
+  });
+
+  const blocBoitier = h('div.pile-s', [
+    h('div.petit.majuscule.faible', 'Programmes que cette prestation facture'),
+    h('div.petit.faible', 'Ce qui est coché sera rapproché de ce qui a été réellement '
+      + 'écrit dans le boîtier : un programme fait et absent des lignes du dossier '
+      + 'sera signalé avant que le devis ne parte.'),
+    puces,
+    horsRoute.noeud
+  ]);
+
   const apercu = h('div.tarifs-apercu');
 
   /** Ce que donneront les deux grilles, tant qu'on tape : personne ne devrait
@@ -612,10 +666,15 @@ function modalePrestation(e, existante, apres) {
       prixPro: nombre(prixPro.lire())
     }));
   }
+  /* Le bloc du boîtier n'apparaît que pour une prestation électronique, et il
+     apparaît dès qu'on choisit ce type — sans attendre d'avoir enregistré. */
+  function majBlocBoitier() { blocBoitier.hidden = type.lire() !== 'electro'; }
   for (const c of [type, temps, prixPart, prixPro]) {
     c.entree.addEventListener('input', rafraichirApercu);
     c.entree.addEventListener('change', rafraichirApercu);
   }
+  type.entree.addEventListener('change', majBlocBoitier);
+  majBlocBoitier();
   rafraichirApercu();
 
   modale({
@@ -633,6 +692,7 @@ function modalePrestation(e, existante, apres) {
       grilleChamps([temps, prixPart, prixPro]),
       apercu,
       grilleChamps([credits]),
+      blocBoitier,
       detail.noeud,
       actif.noeud
     ]),
@@ -654,6 +714,11 @@ function modalePrestation(e, existante, apres) {
             prixHT: Math.max(0, nombre(prixPart.lire())),
             prixPro: Math.max(0, nombre(prixPro.lire())),
             credits: Math.max(0, nombre(credits.lire())),
+            /* Hors d'une prestation électronique, ces deux-là ne veulent rien
+               dire : on ne garde pas une coche oubliée après un changement de
+               type. */
+            modifs: type.lire() === 'electro' ? Array.from(modifsChoisies) : [],
+            horsRoute: type.lire() === 'electro' ? horsRoute.lire() : false,
             detail: detail.lire(),
             actif: actif.lire()
           };
@@ -854,8 +919,30 @@ function menuEcran(ancre, e, apres) {
 
 const COLONNES_CSV = [
   'Code', 'Désignation', 'Famille', 'Type', 'Temps (h)',
-  'Prix particulier HT', 'Prix pro HT', 'Crédits', 'Détail', 'Actif'
+  'Prix particulier HT', 'Prix pro HT', 'Crédits', 'Programmes', 'Hors route',
+  'Détail', 'Actif'
 ];
+
+/* Les programmes s'écrivent par leur nom, séparés par un « + » : c'est ce qu'on
+   lit dans un tableur, et la relecture accepte aussi bien les noms que les clés
+   internes. Un garage qui tient son catalogue dans Excel peut donc régler ce
+   fil-là depuis le tableur, et pas seulement dans l'outil. */
+const programmesEnTexte = (p) => (p.modifs || [])
+  .filter(k => !!MODIFICATIONS_ELECTRO[k])
+  .map(k => MODIFICATIONS_ELECTRO[k].nom).join(' + ');
+
+function programmesDepuisTexte(texte) {
+  const morceaux = String(texte || '').split(/[+,]/).map(x => nu(x).trim()).filter(Boolean);
+  const trouves = [];
+  for (const bout of morceaux) {
+    for (const cle of Object.keys(MODIFICATIONS_ELECTRO)) {
+      if (nu(cle) === bout || nu(MODIFICATIONS_ELECTRO[cle].nom) === bout) {
+        if (!trouves.includes(cle)) trouves.push(cle);
+      }
+    }
+  }
+  return trouves;
+}
 
 function exporterCsv(e) {
   const liste = (e.prestations || []);
@@ -870,6 +957,8 @@ function exporterCsv(e) {
     fmt.nb(nombre(p.prixHT), 2),
     fmt.nb(nombre(p.prixPro), 2),
     nombre(p.credits) > 0 ? fmt.nb(p.credits) : '',
+    programmesEnTexte(p),
+    p.horsRoute ? 'oui' : 'non',
     p.detail || '',
     p.actif ? 'oui' : 'non'
   ]));
@@ -899,6 +988,8 @@ const CHAMPS_CSV = {
   prixHT: ['prixparticulierht', 'prixparticulier', 'prixpublic', 'prixpublicht', 'prixht', 'prix', 'pu'],
   prixPro: ['prixproht', 'prixpro', 'prixconfrere', 'prixconfrereht', 'prixprofessionnel'],
   credits: ['credits', 'credit', 'creditsautotuner'],
+  modifs: ['programmes', 'programme', 'modifications', 'modifs'],
+  horsRoute: ['horsroute', 'nonhomologue', 'nonroute'],
   detail: ['detail', 'details', 'description', 'commentaire'],
   actif: ['actif', 'active', 'enservice']
 };
@@ -950,6 +1041,13 @@ function preparerImport(e, objets) {
       actif: actifBrut ? !['non', 'no', 'faux', 'false', '0'].includes(actifBrut) : true
     };
     if (type) champs.type = type;
+    /* Deux colonnes facultatives. Absentes du fichier, elles ne touchent à
+       rien : `change` fait une fusion partielle, donc ce qui est réglé dans
+       l'outil survit à un aller-retour par le tableur. */
+    const txtProg = colonne(o, CHAMPS_CSV.modifs);
+    if (txtProg) champs.modifs = programmesDepuisTexte(txtProg);
+    const txtRoute = nu(colonne(o, CHAMPS_CSV.horsRoute));
+    if (txtRoute) champs.horsRoute = !['non', 'no', 'faux', 'false', '0'].includes(txtRoute);
 
     const connue = (code && parCode.get(nu(code))) || parLibelle.get(nu(libelle)) || null;
     if (connue) modifiees.push({ prestation: connue, champs });

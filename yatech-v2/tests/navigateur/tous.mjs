@@ -20,6 +20,7 @@ const SUITES = [
   ['telephone', 'l’outil dans la main, debout dans l’atelier'],
   ['confrere', 'l’aller-retour avec un garage confrère'],
   ['argent', 'un prix, trois écrans, le même montant'],
+  ['electro-facture', 'ce qui est programmé finit sur la facture, et la TVA ne bouge plus'],
   ['donnees', 'ce qui ne doit jamais se perdre'],
   ['solidite', 'ce qui casse quand la réalité ne coopère pas'],
   ['echelle', 'le garage dans cinq ans : 10 000 fiches'],

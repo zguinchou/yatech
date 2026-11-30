@@ -747,6 +747,20 @@ export function nouvellePrestation(champs) {
     /* Pas homologuée pour la voie publique. La mention suit la prestation
        partout : sur la grille du confrère comme sur le document du client. */
     horsRoute: false,
+    /*
+     * CE QUE CETTE PRESTATION FACTURE, en clés de MODIFICATIONS_ELECTRO.
+     *
+     * C'est le fil entre ce qu'on a réellement écrit dans le boîtier et ce qui
+     * part sur la facture. Sans lui, un Stage 1, un retrait FAP et un retrait
+     * AdBlue programmés le même matin se facturaient « Reprogrammation
+     * calculateur (bench) 300 € » — soit cinq cents euros de travail offerts,
+     * sans que rien à l'écran ne le signale.
+     *
+     * Vide : la prestation ne facture aucun programme en particulier. Le
+     * rapprochement retombe alors sur le libellé, ce qui marche souvent mais
+     * pas toujours — d'où ce champ, qu'on règle dans les Tarifs.
+     */
+    modifs: [],
     detail: '',
     actif: true,
     cree: Date.now()
@@ -985,6 +999,7 @@ export function normaliser(e) {
     if (d.statut === 'envoye' && d.valableJusquau && d.valableJusquau < Date.now()) {
       d.statut = 'expire';
     }
+    figerLaTva(e, d, d.statut !== 'brouillon');
   });
 
   e.factures.forEach(f => {
@@ -993,6 +1008,8 @@ export function normaliser(e) {
     f.lignes = tableauDeFiches(f.lignes);
     f.reglements = tableauDeFiches(f.reglements);
     f.lignes.forEach(l => normaliserLigne(l));
+    if (typeof f.acompteDemande !== 'number') f.acompteDemande = 0;
+    figerLaTva(e, f, f.statut !== 'attente');
   });
 
   /* --- le stock ------------------------------------------------------------ */
@@ -1067,6 +1084,10 @@ export function normaliser(e) {
     if (typeof p.temps !== 'number') p.temps = 0;
     if (typeof p.prixHT !== 'number') p.prixHT = 0;
     if (typeof p.prixPro !== 'number') p.prixPro = 0;
+    /* On ne garde que des clés connues : un catalogue repris d'une vieille
+       sauvegarde ne doit pas faire apparaître des programmes qui n'existent
+       pas dans l'outil. */
+    p.modifs = (Array.isArray(p.modifs) ? p.modifs : []).filter(k => !!MODIFICATIONS_ELECTRO[k]);
   });
 
   e.taches.forEach(t => { if (!t.id) t.id = id('tac'); });
@@ -1084,6 +1105,28 @@ export function normaliser(e) {
 
   e.version = VERSION_MODELE;
   return e;
+}
+
+/*
+ * LA REPRISE DES DOCUMENTS DÉJÀ PARTIS.
+ *
+ * Désormais, émettre une facture ou envoyer un devis y fige le taux de TVA
+ * (voir domain/actions.js). Mais les documents enregistrés AVANT ce changement
+ * n'ont pas de taux : laissés à null, ils continueraient de suivre les
+ * réglages, et toucher au taux réécrirait encore leur histoire.
+ *
+ * On les estampille donc avec le réglage du jour. Ce n'est pas la vérité
+ * absolue — si le taux a déjà changé depuis, on fige la valeur d'aujourd'hui
+ * et non celle de l'époque — mais c'est la meilleure information disponible,
+ * et surtout : à partir de maintenant, la dérive s'arrête. Un devis en
+ * brouillon et une facture préparée restent libres : ils n'ont encore rien
+ * promis à personne.
+ */
+function figerLaTva(e, doc, estParti) {
+  if (!estParti) return;
+  if (doc.tauxTva !== null && doc.tauxTva !== undefined) return;
+  const r = e.reglages || {};
+  doc.tauxTva = r.tvaApplicable === false ? 0 : (typeof r.tauxTva === 'number' ? r.tauxTva : 20);
 }
 
 function normaliserLigne(l) {

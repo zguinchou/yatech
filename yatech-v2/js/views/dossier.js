@@ -25,7 +25,11 @@ import { choisirFichier, reduireImage } from '../core/fichiers.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import { totaux } from '../domain/calculs.js';
-import { ETAPES, NATURES, PRIORITES, MOTIFS_PARC, ETATS_COMMANDE } from '../domain/schema.js';
+import {
+  ETAPES, NATURES, PRIORITES, MOTIFS_PARC, ETATS_COMMANDE,
+  MODIFICATIONS_ELECTRO, OPERATIONS_ELECTRO, PROTOCOLES, ETATS_INTERVENTION
+} from '../domain/schema.js';
+import { programmesDuDossier, programmesNonFactures } from '../domain/calculateurs.js';
 import { editeurLignes } from '../ui/lignes.js';
 import {
   champ, grilleChamps, pastilleEtape, pastilleNature, pastillePriorite,
@@ -351,6 +355,7 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
   const zoneStock = h('div');
   const zoneCommandes = h('div');
   const zoneCheck = h('div');
+  const zoneElectro = h('div');
   /* Le compte rendu de la dernière sortie de stock vit hors du panneau : il
      survit à son repeint, sinon on n'a pas le temps de lire ce qui a manqué. */
   const zoneMessage = h('div.pile-s');
@@ -564,12 +569,128 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
     }));
   }
 
+  /* --- ce qui a été écrit dans le boîtier --------------------------------- */
+  function refaireElectro() {
+    poser(zoneElectro, panneauElectronique(e, d, () => {
+      refaireElectro();
+      refaireOnglets();
+    }));
+  }
+
   refaireStock();
   refaireCommandes();
   refaireCheck();
+  refaireElectro();
   requestAnimationFrame(marquerServies);
 
-  return h('div.pile', [editeur.noeud, zoneCommandes, zoneStock, zoneCheck]);
+  return h('div.pile', [editeur.noeud, zoneElectro, zoneCommandes, zoneStock, zoneCheck]);
+}
+
+/* ==========================================================================
+   ÉLECTRONIQUE — ce qui a été programmé, et ce qui est facturé
+   --------------------------------------------------------------------------
+   L'écran du dossier ne montrait pas les interventions qui lui sont
+   rattachées. Pour un garage dont la reprogrammation est le métier principal,
+   cela veut dire que l'écran où l'on passe la journée ignorait ce qu'on avait
+   fait au calculateur — et surtout, que rien ne rapprochait ce qui avait été
+   écrit dans le boîtier de ce qui partirait sur la facture.
+
+   Dans le jeu de démonstration, le cas se voit tout seul : un Stage 1, un
+   retrait FAP et un retrait AdBlue programmés sur la même voiture, facturés
+   « Reprogrammation (bench) + Lecture ». Huit cent dix euros au catalogue du
+   garage, trois cent soixante-dix facturés.
+   ========================================================================== */
+
+function panneauElectronique(e, d, refaire) {
+  const interventions = lit.interventionsDuDossier(e, d.id);
+  if (!interventions.length) return null;
+
+  const ctx = lit.prixDe(e, d.clientId);
+  const { manquants, sansTarif, total } = programmesNonFactures(e, d, ctx);
+  const programmes = programmesDuDossier(e, d, ctx);
+
+  /* Le geste qui rapporte : une ligne par programme, aux prix du catalogue et
+     à la grille de CE client. On ajoute, on ne devine pas le reste — le prix
+     reste modifiable comme n'importe quelle ligne. */
+  const facturerTout = () => {
+    let posees = 0;
+    for (const m of manquants) {
+      if (act.ajouterPrestation(d.id, m.prestation.id, 1)) posees++;
+    }
+    if (!posees) { messageErreur('Aucune prestation n’a pu être ajoutée.'); return; }
+    message(pluriel(posees, 'programme ajouté', 'programmes ajoutés') + ' au dossier', { ton: 'ok' });
+    refaire();
+  };
+
+  return h('div.panneau', [
+    h('div.panneau__tete', [
+      icone('puce', { taille: 16 }),
+      h('h2.grandit', 'Électronique'),
+      h('span.compte', String(interventions.length))
+    ]),
+
+    /* --- l'alerte, en premier : c'est elle qu'on doit voir --------------- */
+    manquants.length ? h('div.panneau__corps', h('div.bandeau.bandeau--alerte', [
+      icone('alerte'),
+      h('div.grandit.pile-s', [
+        h('div.gras', pluriel(manquants.length, 'programme écrit dans le boîtier',
+          'programmes écrits dans le boîtier') + ' et absent des lignes'),
+        h('div.rang-s.enroule', manquants.map(m => h('span.pastille.pastille--alerte.pastille--sans-point',
+          m.nom + ' · ' + fmt.euros(m.prix, { sansCentimes: true })))),
+        h('div.petit', 'Soit ' + fmt.euros(total) + ' HT qui ne partiront pas sur la facture. '
+          + 'Vérifiez : s’ils sont compris dans une autre ligne, il n’y a rien à faire.')
+      ]),
+      h('button.bt.bt--fort.bt--s', { type: 'button', onclick: facturerTout },
+        'Ajouter au dossier')
+    ])) : null,
+
+    /* --- ce qui a été programmé, en entier ------------------------------ */
+    h('div.panneau__corps.pile-s', [
+      h('div.petit.majuscule.faible', 'Programmé sur ce dossier'),
+      programmes.length
+        ? h('div.rang-s.enroule', programmes.map(p => h('span.pastille'
+            + (p.facture ? '.pastille--ok' : (p.prestation ? '.pastille--alerte' : ''))
+            + '.pastille--sans-point', {
+            title: p.facture ? 'Sur une ligne du dossier'
+              : (p.prestation ? 'Absent des lignes — ' + fmt.euros(p.prix) + ' HT au catalogue'
+                : 'Aucune prestation du catalogue ne le facture')
+          }, p.nom + (p.route ? '' : ' ⚠'))))
+        : h('div.petit.faible', 'Aucune modification enregistrée.'),
+      sansTarif.length ? h('div.minus.tres-faible',
+        'Sans prestation au catalogue : ' + sansTarif.map(x => x.nom).join(', ')
+        + '. Normalement comprises dans une autre ligne.') : null
+    ]),
+
+    /* --- les interventions elles-mêmes ---------------------------------- */
+    h('div.liste', interventions.map(i => {
+      const etat = ETATS_INTERVENTION[i.etat] || ETATS_INTERVENTION.prevu;
+      const op = OPERATIONS_ELECTRO[i.operation];
+      const proto = PROTOCOLES[i.protocole];
+      const ecu = i.ecu || {};
+      return h('div.liste__ligne.liste__ligne--muette', [
+        h('div.grandit.pile-s', [
+          h('div.rang-s.enroule', [
+            h('span.gras', (op ? op.nom : i.operation || 'Intervention')),
+            h('span.pastille' + (etat.ton === 'neutre' ? '' : '.pastille--' + etat.ton)
+              + '.pastille--sans-point', etat.nom),
+            proto ? h('span.etiq', proto.nom) : null
+          ]),
+          h('div.petit.faible.coupe', [
+            ecu.type ? (ecu.marque ? ecu.marque + ' ' + ecu.type : ecu.type) : 'Calculateur non renseigné',
+            i.quand ? ' · ' + fmt.quand(i.quand, { avecHeure: false }) : ''
+          ].join('')),
+          (i.modifications || []).length
+            ? h('div.rang-s.enroule', (i.modifications || [])
+                .filter(m => MODIFICATIONS_ELECTRO[m])
+                .map(m => h('span.pastille.pastille--'
+                  + (MODIFICATIONS_ELECTRO[m].route === false ? 'alerte' : 'violet')
+                  + '.pastille--sans-point', MODIFICATIONS_ELECTRO[m].nom)))
+            : null
+        ]),
+        h('a.bt.bt--nu.bt--s', { href: '#/electronique' }, 'Le poste')
+      ]);
+    }))
+  ]);
 }
 
 /* ==========================================================================

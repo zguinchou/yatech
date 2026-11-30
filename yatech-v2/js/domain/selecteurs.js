@@ -99,6 +99,13 @@ export const facturesDe = (e, clientId) =>
 export const interventionsDuVehicule = (e, vehiculeId) =>
   (e.interventions || []).filter(i => i.vehiculeId === vehiculeId).sort(par('quand', 'desc'));
 
+/* Les interventions rattachées à CE dossier. Le jumeau de celui du dessus, et
+   il manquait : l'écran du dossier — celui où l'on passe la journée — ne
+   montrait pas ce qui avait été fait au calculateur, alors que c'est le métier
+   principal du garage et que c'est de là que vient la facture. */
+export const interventionsDuDossier = (e, dossierId) => !dossierId ? []
+  : (e.interventions || []).filter(i => i.dossierId === dossierId).sort(par('quand', 'desc'));
+
 export const creneauxDuDossier = (e, dossierId) =>
   (e.creneaux || []).filter(c => c.dossierId === dossierId).sort(par('debut'));
 

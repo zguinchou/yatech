@@ -154,8 +154,34 @@ export function ligneChiffree(ligne, ctx) {
  * @param {object} ctx
  * @returns {object} le détail complet, prêt à afficher ou à imprimer
  */
-export function totaux(doc, ctx) {
+/**
+ * Le contexte à employer POUR CE DOCUMENT-LÀ.
+ *
+ * Les prix unitaires et les remises sont figés dans les lignes dès qu'un
+ * document est émis. Le taux de TVA, lui, était relu dans les réglages à
+ * chaque affichage — donc un document émis, encaissé et saisi dans EBP se
+ * recalculait dès qu'on touchait au réglage.
+ *
+ * Le garage dépasse le seuil de franchise et décoche « TVA applicable » : les
+ * factures déjà payées remontaient de 20 %, leur TTC ne correspondait plus au
+ * papier du client ni au numéro EBP, et les factures soldées ressortaient en
+ * impayées avec des relances à la clé. Un doigt sur le champ « Taux de TVA »
+ * faisait la même chose, en silence.
+ *
+ * Un document qui porte un taux l'impose donc. `tauxTva` à null veut dire
+ * « pas encore figé, suivre les réglages » : c'est l'état d'un devis en
+ * brouillon ou d'une facture préparée, qui n'ont encore rien promis à
+ * personne.
+ */
+export function contexteDe(doc, ctx) {
   const c = ctx || contexte({});
+  if (!doc || doc.tauxTva === null || doc.tauxTva === undefined) return c;
+  const fige = nombre(doc.tauxTva, 0);
+  return Object.assign({}, c, { tva: fige, tvaApplicable: fige > 0 });
+}
+
+export function totaux(doc, ctx) {
+  const c = contexteDe(doc, ctx);
   const lignes = (doc && Array.isArray(doc.lignes)) ? doc.lignes : [];
 
   let brut = 0, remiseLignes = 0;

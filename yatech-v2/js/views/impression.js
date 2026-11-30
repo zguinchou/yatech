@@ -16,7 +16,7 @@
 import { h, poser } from '../core/dom.js';
 import * as fmt from '../core/fmt.js';
 import { nombre, plaqueJolie } from '../core/util.js';
-import { totaux, contexte, ligneChiffree } from '../domain/calculs.js';
+import { totaux, contexte, contexteDe, ligneChiffree } from '../domain/calculs.js';
 import * as lit from '../domain/selecteurs.js';
 import { TYPES_LIGNE, OPERATIONS_ELECTRO, PROTOCOLES, OUTILS_ELECTRO,
   MODIFICATIONS_ELECTRO, CONTROLES_ELECTRO, ETATS_INTERVENTION } from '../domain/schema.js';
@@ -49,7 +49,10 @@ export function documentImprimable(e, doc, type) {
   const c = lit.client(e, doc.clientId);
   const v = lit.vehicule(e, doc.vehiculeId);
   const dossier = doc.dossierId ? lit.dossier(e, doc.dossierId) : null;
-  const ctx = contexte(r, c);
+  /* Le contexte DU DOCUMENT : un document émis porte son taux de TVA, et le
+     papier doit dire ce que ce document dit — pas ce que les réglages disent
+     aujourd'hui. C'est le même lever que les totaux à l'écran. */
+  const ctx = contexteDe(doc, contexte(r, c));
   const t = totaux(doc, ctx);
   const estFacture = type === 'facture';
   const quand = estFacture ? (doc.emiseLe || doc.cree) : (doc.emisLe || doc.cree);
@@ -143,7 +146,12 @@ export function documentImprimable(e, doc, type) {
       h('div', mentions(r, estFacture)),
       contientElectronique(doc) && r.mentionElectronique
         ? h('div', { style: { marginTop: '2mm' } }, r.mentionElectronique) : null,
-      r.tvaApplicable === false
+      /* La mention de franchise suit LE DOCUMENT. Prise dans les réglages,
+         elle produisait la pire des contradictions sur un papier : un total
+         avec 20 % de TVA et, dessous, « TVA non applicable, art. 293 B ».
+         Une facture émise avant le passage en franchise n'a pas à porter la
+         mention ; une facture émise après, oui. */
+      ctx.tvaApplicable === false
         ? h('div', { style: { marginTop: '2mm', fontWeight: '700' } }, r.mentionFranchiseTva) : null
     ]),
 

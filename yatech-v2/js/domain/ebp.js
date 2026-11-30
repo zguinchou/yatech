@@ -19,7 +19,7 @@
 
 import { versCsv, csvEnObjets, telecharger, nomDate } from '../core/fichiers.js';
 import { nu, nombre, plaqueJolie } from '../core/util.js';
-import { totaux, contexte } from './calculs.js';
+import { totaux, contexte, contexteDe } from './calculs.js';
 import * as lit from './selecteurs.js';
 
 /* ==========================================================================
@@ -100,7 +100,10 @@ export function exportDocuments(e, documents, type) {
   for (const doc of documents) {
     const c = lit.client(e, doc.clientId);
     const v = lit.vehicule(e, doc.vehiculeId);
-    const ctx = contexte(e.reglages, c);
+    /* Le taux figé sur le document l'emporte sur le réglage du jour : ce qui
+       part chez le comptable doit dire exactement ce que dit l'écran, et ce
+       que dit le papier déjà remis au client. */
+    const ctx = contexteDe(doc, contexte(e.reglages, c));
     const t = totaux(doc, ctx);
     const dossier = doc.dossierId ? lit.dossier(e, doc.dossierId) : null;
     const quand = doc.emiseLe || doc.envoyeLe || doc.emisLe || doc.cree;
@@ -302,7 +305,9 @@ export function telechargerDevis(e, devis) {
 export function ficheASaisir(e, doc) {
   const c = lit.client(e, doc.clientId);
   const v = lit.vehicule(e, doc.vehiculeId);
-  const ctx = contexte(e.reglages, c);
+  /* Le taux figé l'emporte ici aussi : l'aperçu qu'on relit avant d'envoyer
+     doit montrer les mêmes chiffres que le fichier envoyé. */
+  const ctx = contexteDe(doc, contexte(e.reglages, c));
   const t = totaux(doc, ctx);
   const l = [];
 
