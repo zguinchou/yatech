@@ -619,8 +619,11 @@ function modalePrestation(e, existante, apres) {
    *  - « hors route » : la mention suit la prestation jusque sur la grille du
    *    confrère et sur le document du client.
    *
-   * Réservé aux prestations électroniques : un jeu de plaquettes ne touche
-   * aucun calculateur, et la question n'a pas à se poser.
+   * Réservé à ce qui peut toucher un calculateur : une prestation
+   * électronique, ou un FORFAIT — c'est en forfait qu'on catalogue un « Pack
+   * Stage 1 + décata », et c'est précisément là qu'il faut pouvoir dire quels
+   * programmes le pack facture. Un jeu de plaquettes, non : la question n'a
+   * pas à se poser.
    */
   const modifsChoisies = new Set((p.modifs || []).filter(k => !!MODIFICATIONS_ELECTRO[k]));
   const puces = h('div.rang-s.enroule', Object.keys(MODIFICATIONS_ELECTRO).map((cle) => {
@@ -666,9 +669,26 @@ function modalePrestation(e, existante, apres) {
       prixPro: nombre(prixPro.lire())
     }));
   }
-  /* Le bloc du boîtier n'apparaît que pour une prestation électronique, et il
-     apparaît dès qu'on choisit ce type — sans attendre d'avoir enregistré. */
-  function majBlocBoitier() { blocBoitier.hidden = type.lire() !== 'electro'; }
+  /* Le bloc n'apparaît que pour un type qui peut toucher un calculateur, et il
+     apparaît dès qu'on choisit ce type — sans attendre d'avoir enregistré.
+
+     Et quand on le quitte, on OUBLIE ce qui avait été coché, au lieu de le
+     jeter en silence à l'enregistrement : un formulaire ne doit pas proposer
+     une case qu'il va ignorer, ni répondre « Prestation enregistrée » après
+     avoir mis à la corbeille ce qu'on venait de lui dire. */
+  const PEUT_PROGRAMMER = ['electro', 'forfait'];
+  function majBlocBoitier() {
+    const concerne = PEUT_PROGRAMMER.includes(type.lire());
+    blocBoitier.hidden = !concerne;
+    if (!concerne && (modifsChoisies.size || horsRoute.lire())) {
+      modifsChoisies.clear();
+      for (const bouton of puces.querySelectorAll('button')) {
+        bouton.classList.remove('etiq--accent');
+        bouton.setAttribute('aria-pressed', 'false');
+      }
+      horsRoute.ecrire(false);
+    }
+  }
   for (const c of [type, temps, prixPart, prixPro]) {
     c.entree.addEventListener('input', rafraichirApercu);
     c.entree.addEventListener('change', rafraichirApercu);
@@ -717,8 +737,8 @@ function modalePrestation(e, existante, apres) {
             /* Hors d'une prestation électronique, ces deux-là ne veulent rien
                dire : on ne garde pas une coche oubliée après un changement de
                type. */
-            modifs: type.lire() === 'electro' ? Array.from(modifsChoisies) : [],
-            horsRoute: type.lire() === 'electro' ? horsRoute.lire() : false,
+            modifs: PEUT_PROGRAMMER.includes(type.lire()) ? Array.from(modifsChoisies) : [],
+            horsRoute: PEUT_PROGRAMMER.includes(type.lire()) ? horsRoute.lire() : false,
             detail: detail.lire(),
             actif: actif.lire()
           };
@@ -932,16 +952,22 @@ const programmesEnTexte = (p) => (p.modifs || [])
   .map(k => MODIFICATIONS_ELECTRO[k].nom).join(' + ');
 
 function programmesDepuisTexte(texte) {
-  const morceaux = String(texte || '').split(/[+,]/).map(x => nu(x).trim()).filter(Boolean);
-  const trouves = [];
+  const morceaux = String(texte || '').split(/[+,;]/).map(x => nu(x).trim()).filter(Boolean);
+  const trouves = [], inconnus = [];
   for (const bout of morceaux) {
+    let vu = null;
     for (const cle of Object.keys(MODIFICATIONS_ELECTRO)) {
-      if (nu(cle) === bout || nu(MODIFICATIONS_ELECTRO[cle].nom) === bout) {
-        if (!trouves.includes(cle)) trouves.push(cle);
-      }
+      const nom = nu(MODIFICATIONS_ELECTRO[cle].nom);
+      /* On accepte la clé, le nom entier, et chaque moitié d'un nom à barre
+         oblique : « FAP », « DPF » et « FAP / DPF » désignent la même chose, et
+         c'est au tableur de s'y retrouver, pas à la personne qui le remplit. */
+      const alias = [nu(cle), nom].concat(nom.split(/\s*\/\s*/).map(x => x.trim()));
+      if (alias.includes(bout)) { vu = cle; break; }
     }
+    if (vu) { if (!trouves.includes(vu)) trouves.push(vu); }
+    else inconnus.push(bout);
   }
-  return trouves;
+  return { trouves, inconnus };
 }
 
 function exporterCsv(e) {
@@ -1019,7 +1045,17 @@ function preparerImport(e, objets) {
   }
 
   const nouvelles = [], modifiees = [];
+  const inconnus = [];
   let ignorees = 0;
+
+  /* Une colonne est « présente » si l'un des en-têtes du fichier lui
+     correspond, quel que soit le nom qu'elle porte dans ce tableur-là. */
+  const presente = (noms) => objets.some(o => Object.keys(o)
+    .some(k => noms.map(cleColonne).includes(cleColonne(k))));
+  const colonnePresente = {
+    modifs: presente(CHAMPS_CSV.modifs),
+    horsRoute: presente(CHAMPS_CSV.horsRoute)
+  };
 
   for (const o of objets) {
     const libelle = colonne(o, CHAMPS_CSV.libelle);
@@ -1041,19 +1077,27 @@ function preparerImport(e, objets) {
       actif: actifBrut ? !['non', 'no', 'faux', 'false', '0'].includes(actifBrut) : true
     };
     if (type) champs.type = type;
-    /* Deux colonnes facultatives. Absentes du fichier, elles ne touchent à
-       rien : `change` fait une fusion partielle, donc ce qui est réglé dans
-       l'outil survit à un aller-retour par le tableur. */
-    const txtProg = colonne(o, CHAMPS_CSV.modifs);
-    if (txtProg) champs.modifs = programmesDepuisTexte(txtProg);
-    const txtRoute = nu(colonne(o, CHAMPS_CSV.horsRoute));
-    if (txtRoute) champs.horsRoute = !['non', 'no', 'faux', 'false', '0'].includes(txtRoute);
+    /* Deux colonnes facultatives, et il faut distinguer DEUX silences :
+       la colonne n'est pas dans le fichier — on ne touche à rien, ce qui est
+       réglé dans l'outil survit — ou la colonne est là et la cellule est vide,
+       et c'est alors un effacement VOULU. Les confondre rendait impossible de
+       retirer un programme coché par erreur : l'import annonçait « 1 mise à
+       jour » et ne faisait rien. */
+    if (colonnePresente.modifs) {
+      const lu = programmesDepuisTexte(colonne(o, CHAMPS_CSV.modifs));
+      champs.modifs = lu.trouves;
+      for (const mot of lu.inconnus) if (!inconnus.includes(mot)) inconnus.push(mot);
+    }
+    if (colonnePresente.horsRoute) {
+      const txtRoute = nu(colonne(o, CHAMPS_CSV.horsRoute));
+      champs.horsRoute = !!txtRoute && !['non', 'no', 'faux', 'false', '0'].includes(txtRoute);
+    }
 
     const connue = (code && parCode.get(nu(code))) || parLibelle.get(nu(libelle)) || null;
     if (connue) modifiees.push({ prestation: connue, champs });
     else nouvelles.push(champs);
   }
-  return { nouvelles, modifiees, ignorees };
+  return { nouvelles, modifiees, ignorees, inconnus };
 }
 
 async function importerCsv(e, apres) {
@@ -1093,6 +1137,19 @@ async function importerCsv(e, apres) {
           + (plan.ignorees ? ', ' + pluriel(plan.ignorees, 'ligne sans désignation ignorée', 'lignes sans désignation ignorées') : '')
           + '. Rien n’est effacé : les prestations absentes du fichier restent au catalogue.')
       ]),
+      /* Un nom de programme mal écrit dans le tableur serait lu comme « aucun
+         programme » et effacerait la déclaration sans rien dire. On le montre
+         AVANT d'importer, c'est le seul moment où ça sert. */
+      plan.inconnus && plan.inconnus.length ? h('div.bandeau.bandeau--alerte', [
+        icone('alerte'),
+        h('div.grandit', [
+          h('div.gras', pluriel(plan.inconnus.length, 'programme non reconnu',
+            'programmes non reconnus') + ' dans la colonne « Programmes »'),
+          h('div.petit', plan.inconnus.slice(0, 8).join(', ')
+            + '. Ces mots seront ignorés : les prestations concernées se retrouveront '
+            + 'sans programme déclaré. Corrigez le fichier, ou cochez-les ensuite à la main.')
+        ])
+      ]) : null,
       h('div.tableau-cadre', h('table.grille.repliable', [
         h('thead', h('tr', [
           h('th', ''), h('th', 'Code'), h('th', 'Désignation'),

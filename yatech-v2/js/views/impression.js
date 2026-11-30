@@ -42,6 +42,11 @@ export function imprimer(e, doc, type) {
   }, 120);
 }
 
+/** Les lignes du document qui ne sont pas homologuées pour la route. */
+function lignesHorsRoute(doc) {
+  return ((doc && doc.lignes) || []).filter(l => l && l.horsRoute && l.type !== 'titre');
+}
+
 /** Le document complet, en nœuds. Exporté pour l'aperçu à l'écran.
  *  Surtout pas nommé `document` : il masquerait le document de la page. */
 export function documentImprimable(e, doc, type) {
@@ -152,7 +157,23 @@ export function documentImprimable(e, doc, type) {
          Une facture émise avant le passage en franchise n'a pas à porter la
          mention ; une facture émise après, oui. */
       ctx.tvaApplicable === false
-        ? h('div', { style: { marginTop: '2mm', fontWeight: '700' } }, r.mentionFranchiseTva) : null
+        ? h('div', { style: { marginTop: '2mm', fontWeight: '700' } }, r.mentionFranchiseTva) : null,
+
+      /* « Pas homologué pour la voie publique ».
+         Deux commentaires du projet promettaient que la mention suit la
+         prestation « sur la grille du confrère comme sur le document du
+         client ». La première moitié était vraie, la seconde non : elle ne
+         s'imprimait nulle part. Un commentaire qui promet une mention légale
+         que le code n'imprime pas est pire que pas de commentaire — et c'est
+         le client qui repart avec la voiture. */
+      lignesHorsRoute(doc).length
+        ? h('div', { style: { marginTop: '2mm', fontWeight: '700' } },
+          'Prestation' + (lignesHorsRoute(doc).length > 1 ? 's' : '')
+          + ' non homologuée' + (lignesHorsRoute(doc).length > 1 ? 's' : '')
+          + ' pour un usage sur la voie publique : '
+          + lignesHorsRoute(doc).map(l => l.libelle).join(', ')
+          + '. Réservée' + (lignesHorsRoute(doc).length > 1 ? 's' : '')
+          + ' à un usage sur circuit fermé ou en compétition.') : null
     ]),
 
     /* --- signature --------------------------------------------------------- */

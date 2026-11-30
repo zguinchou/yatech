@@ -553,6 +553,11 @@ export function nouvelleLigne(champs) {
     prestationId: null,      // si elle vient du catalogue
     sortieFaite: false,      // la pièce a-t-elle vraiment été décomptée ?
     fait: false,             // le technicien a coché « c'est fait »
+    /* Pas homologué pour la voie publique. Recopié depuis la prestation au
+       moment où la ligne est posée, parce que c'est la LIGNE qui part sur le
+       devis et sur la facture : la mention doit voyager avec elle, et non
+       rester dans un catalogue que le client ne voit jamais. */
+    horsRoute: false,
     /* --- la commande, quand la pièce n'est pas dans le rayon --------------
        `null` : la question ne se pose pas (main-d'œuvre, pièce déjà en stock,
        forfait). Sinon une des clés d'ETATS_COMMANDE. */
@@ -575,7 +580,10 @@ export function nouveauDevis(champs) {
     statut: 'brouillon',
     lignes: [],              // copie figée : le devis ne bouge plus une fois envoyé
     remiseGlobale: 0,
+    /* Figés ensemble à l'envoi : le taux ET l'assujettissement. À null, le
+       document n'a encore rien promis et suit les réglages. */
     tauxTva: null,
+    tvaFranchise: false,
     acompte: 0,
     objet: '',
     motDuJour: '',           // le petit mot ajouté au client
@@ -602,6 +610,7 @@ export function nouvelleFacture(champs) {
     lignes: [],
     remiseGlobale: 0,
     tauxTva: null,
+    tvaFranchise: false,
     emiseLe: null,
     echeanceLe: null,
     reglements: [],          // [{ id, quand, montant, mode, note }]
@@ -999,7 +1008,7 @@ export function normaliser(e) {
     if (d.statut === 'envoye' && d.valableJusquau && d.valableJusquau < Date.now()) {
       d.statut = 'expire';
     }
-    figerLaTva(e, d, d.statut !== 'brouillon');
+    normaliserTva(d);
   });
 
   e.factures.forEach(f => {
@@ -1009,7 +1018,7 @@ export function normaliser(e) {
     f.reglements = tableauDeFiches(f.reglements);
     f.lignes.forEach(l => normaliserLigne(l));
     if (typeof f.acompteDemande !== 'number') f.acompteDemande = 0;
-    figerLaTva(e, f, f.statut !== 'attente');
+    normaliserTva(f);
   });
 
   /* --- le stock ------------------------------------------------------------ */
@@ -1108,25 +1117,29 @@ export function normaliser(e) {
 }
 
 /*
- * LA REPRISE DES DOCUMENTS DÉJÀ PARTIS.
+ * LE TAUX DE TVA D'UN DOCUMENT PARTI.
  *
- * Désormais, émettre une facture ou envoyer un devis y fige le taux de TVA
- * (voir domain/actions.js). Mais les documents enregistrés AVANT ce changement
- * n'ont pas de taux : laissés à null, ils continueraient de suivre les
- * réglages, et toucher au taux réécrirait encore leur histoire.
+ * Il se fige au moment où le document part (voir domain/actions.js) et, pour
+ * les documents d'avant ce changement, au moment où le réglage change — là,
+ * l'ancienne valeur est encore en main, donc on fige la VRAIE (voir la
+ * section TVA de views/reglages.js).
  *
- * On les estampille donc avec le réglage du jour. Ce n'est pas la vérité
- * absolue — si le taux a déjà changé depuis, on fige la valeur d'aujourd'hui
- * et non celle de l'époque — mais c'est la meilleure information disponible,
- * et surtout : à partir de maintenant, la dérive s'arrête. Un devis en
- * brouillon et une facture préparée restent libres : ils n'ont encore rien
- * promis à personne.
+ * On ne devine donc rien ici. Une version précédente estampillait, à chaque
+ * chargement, tout document déjà parti avec le réglage de l'instant : c'était
+ * consacrer l'erreur au premier démarrage suivant une mise à jour, et la
+ * rendre définitive puisque le champ ne se réécrit jamais. Un document encore
+ * à null suit les réglages — ce qui était déjà le cas avant — jusqu'à ce que
+ * quelqu'un touche au réglage, et c'est ce geste-là qui le fige juste.
+ *
+ * Reste à garantir le TYPE des deux champs : une sauvegarde bricolée à la main
+ * ne doit pas faire passer une chaîne pour un taux.
  */
-function figerLaTva(e, doc, estParti) {
-  if (!estParti) return;
-  if (doc.tauxTva !== null && doc.tauxTva !== undefined) return;
-  const r = e.reglages || {};
-  doc.tauxTva = r.tvaApplicable === false ? 0 : (typeof r.tauxTva === 'number' ? r.tauxTva : 20);
+function normaliserTva(doc) {
+  if (doc.tauxTva !== null && doc.tauxTva !== undefined
+      && (typeof doc.tauxTva !== 'number' || !isFinite(doc.tauxTva))) {
+    doc.tauxTva = null;
+  }
+  if (typeof doc.tvaFranchise !== 'boolean') doc.tvaFranchise = false;
 }
 
 function normaliserLigne(l) {

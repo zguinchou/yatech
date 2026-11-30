@@ -572,6 +572,17 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
   /* --- ce qui a été écrit dans le boîtier --------------------------------- */
   function refaireElectro() {
     poser(zoneElectro, panneauElectronique(e, d, () => {
+      /* Les lignes posées doivent APPARAÎTRE. L'éditeur est juste au-dessus
+         dans la même pile et détient le tableau des lignes et le bloc des
+         totaux : sans ce repeint, un message « 3 programmes ajoutés » passait,
+         l'alerte disparaissait, et le tableau restait exactement comme avant.
+         On refait donc tout ce qui a bougé, comme le fait la saisie d'une
+         ligne à la main. */
+      editeur.repeindre();
+      nbLignes = (d.lignes || []).length;
+      refaireStock();
+      refaireCommandes();
+      marquerServies();
       refaireElectro();
       refaireOnglets();
     }));
@@ -609,12 +620,31 @@ function panneauElectronique(e, d, refaire) {
   const { manquants, sansTarif, total } = programmesNonFactures(e, d, ctx);
   const programmes = programmesDuDossier(e, d, ctx);
 
-  /* Le geste qui rapporte : une ligne par programme, aux prix du catalogue et
-     à la grille de CE client. On ajoute, on ne devine pas le reste — le prix
-     reste modifiable comme n'importe quelle ligne. */
+  /* La facture, si elle existe, décide de ce qu'on peut encore faire. Les
+     lignes du dossier sont recopiées une fois à la création de la facture et
+     ne la rejoignent plus jamais : ajouter au dossier quand la facture est
+     déjà émise ne ferait qu'éteindre l'alerte en laissant le trou ouvert là
+     où il coûte. */
+  const facture = d.factureId ? lit.facture(e, d.factureId) : null;
+  const factureFigee = !!facture && facture.statut !== 'attente';
+
+  /* On ne pose que des prestations DÉCLARÉES pour leur programme. Une
+     prestation seulement devinée d'après son libellé n'a pas le droit d'écrire
+     une ligne sur la facture d'un client : elle s'affiche, sans prix et sans
+     bouton, et le garage va trancher une fois pour toutes dans les Tarifs. */
+  const posables = manquants.filter(m => m.declaree);
+  const aDeclarer = manquants.filter(m => !m.declaree);
+  const totalPosable = posables.reduce((t, m) => t + nombre(m.prix, 0), 0);
+
   const facturerTout = () => {
+    /* Une prestation ne se pose qu'une fois, même si elle facture deux
+       programmes : REP-08 couvre le catalyseur ET la sonde lambda, c'est le
+       même passage au banc. */
+    const deja = new Set();
     let posees = 0;
-    for (const m of manquants) {
+    for (const m of posables) {
+      if (deja.has(m.prestation.id)) continue;
+      deja.add(m.prestation.id);
       if (act.ajouterPrestation(d.id, m.prestation.id, 1)) posees++;
     }
     if (!posees) { messageErreur('Aucune prestation n’a pu être ajoutée.'); return; }
@@ -630,19 +660,54 @@ function panneauElectronique(e, d, refaire) {
     ]),
 
     /* --- l'alerte, en premier : c'est elle qu'on doit voir --------------- */
-    manquants.length ? h('div.panneau__corps', h('div.bandeau.bandeau--alerte', [
-      icone('alerte'),
-      h('div.grandit.pile-s', [
-        h('div.gras', pluriel(manquants.length, 'programme écrit dans le boîtier',
-          'programmes écrits dans le boîtier') + ' et absent des lignes'),
-        h('div.rang-s.enroule', manquants.map(m => h('span.pastille.pastille--alerte.pastille--sans-point',
-          m.nom + ' · ' + fmt.euros(m.prix, { sansCentimes: true })))),
-        h('div.petit', 'Soit ' + fmt.euros(total) + ' HT qui ne partiront pas sur la facture. '
-          + 'Vérifiez : s’ils sont compris dans une autre ligne, il n’y a rien à faire.')
+    manquants.length ? h('div.panneau__corps.pile-s', [
+      h('div.bandeau.bandeau--alerte', [
+        icone('alerte'),
+        h('div.grandit.pile-s', [
+          h('div.gras', pluriel(manquants.length, 'prestation programmée',
+            'prestations programmées') + ' et absente'
+            + (manquants.length > 1 ? 's' : '') + ' de '
+            + (facture ? 'la facture ' + (facture.numero || '') : 'ses lignes')),
+          h('div.rang-s.enroule', manquants.map(m => h('span.pastille.pastille--alerte.pastille--sans-point',
+            m.noms.join(' + ') + ' · ' + fmt.euros(m.prix, { sansCentimes: true })))),
+          h('div.petit', 'Soit ' + fmt.euros(total) + ' HT qui ne partiront pas sur la facture. '
+            + 'Vérifiez : s’ils sont compris dans une autre ligne, il n’y a rien à faire.')
+        ]),
+        /* Trois situations, trois réponses. La facture est partie : on ne
+           touche à rien et on dit la vérité. Elle est préparée : c'est elle
+           qu'il faut compléter, pas le dossier. Il n'y en a pas : on pose. */
+        factureFigee ? null
+          : (facture
+            ? h('a.bt.bt--contour.bt--s', { href: '#/facture/' + facture.id },
+              'Compléter la facture')
+            : (posables.length
+              ? h('button.bt.bt--fort.bt--s', { type: 'button', onclick: facturerTout },
+                'Ajouter au dossier' + (aDeclarer.length
+                  ? ' (' + fmt.euros(totalPosable, { sansCentimes: true }) + ')' : ''))
+              : null))
       ]),
-      h('button.bt.bt--fort.bt--s', { type: 'button', onclick: facturerTout },
-        'Ajouter au dossier')
-    ])) : null,
+
+      factureFigee ? h('div.bandeau', [
+        icone('info'),
+        h('span', 'La facture ' + (facture.numero || '') + ' est déjà émise : ses lignes sont '
+          + 'figées. Ces programmes passent par une facture complémentaire, ou par un avoir '
+          + 'puis une nouvelle facture — l’outil ne les ajoutera pas tout seul.')
+      ]) : null,
+
+      aDeclarer.length ? h('div.bandeau', [
+        icone('info'),
+        h('div.grandit', [
+          h('div', aDeclarer.length + ' de ces programmes '
+            + (aDeclarer.length > 1 ? 'sont reconnus' : 'est reconnu')
+            + ' d’après le libellé d’une prestation, pas d’après une déclaration : '
+            + aDeclarer.map(m => m.noms.join(' + ')).join(', ') + '.'),
+          h('div.petit', 'L’outil ne les posera pas tout seul — une approximation n’a pas à '
+            + 'écrire une ligne sur la facture d’un client. Dites une fois pour toutes quelle '
+            + 'prestation facture quoi, dans Tarifs.'),
+          h('a.bt.bt--nu.bt--s', { href: '#/tarifs' }, 'Ouvrir les tarifs')
+        ])
+      ]) : null
+    ]) : null,
 
     /* --- ce qui a été programmé, en entier ------------------------------ */
     h('div.panneau__corps.pile-s', [

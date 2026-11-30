@@ -26,7 +26,7 @@ import { nombre, plaqueJolie } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import * as ebp from '../domain/ebp.js';
-import { totaux, figerLignes, verifierDocument } from '../domain/calculs.js';
+import { totaux, contexteDe, figerLignes, verifierDocument } from '../domain/calculs.js';
 import { STATUTS_DEVIS } from '../domain/schema.js';
 import { editeurLignes } from '../ui/lignes.js';
 import {
@@ -252,7 +252,13 @@ function panneauLignes(ecran, dv) {
   const editeur = editeurLignes({
     etat: e,
     lignes: dv.lignes,
-    ctx: lit.prixDe(e, dv.clientId),
+    /* Le contexte DU DOCUMENT, pas celui des réglages du jour. L'éditeur
+       fabrique un document de synthèse pour ses totaux, qui ne porte pas le
+       taux figé : il affichait donc, à dix centimètres de l'en-tête, un TTC
+       calculé au taux d'aujourd'hui sur un document figé en mars. Deux
+       chiffres qui se contredisent sur le même écran, et c'est celui du bas
+       qu'on lit au client au téléphone. */
+    ctx: contexteDe(dv, lit.prixDe(e, dv.clientId)),
     remise: dv.remiseGlobale,
     acompte: dv.acompte,
     lecture: !brouillon,

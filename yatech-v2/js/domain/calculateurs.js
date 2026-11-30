@@ -19,7 +19,7 @@
 import { PROTOCOLES, OPERATIONS_ELECTRO, MODIFICATIONS_ELECTRO,
   CONTROLES_ELECTRO, OPERATIONS_QUI_ECRIVENT } from './schema.js';
 import { nombre } from '../core/util.js';
-import { prixPrestation } from './calculs.js';
+import { prixPrestation, ligneChiffree } from './calculs.js';
 
 /** La clé de regroupement : deux orthographes du même boîtier doivent tomber
  *  ensemble. « EDC17 C64 », « edc17-c64 » et « EDC17C64 » sont le même. */
@@ -264,59 +264,137 @@ export function programmesFrequents(etat, depuis) {
    à l'écran pour le dire au moment où l'on crée le devis.
    ========================================================================== */
 
-/** Enlève accents et casse : « FAP / DPF » et « fap dpf » doivent se croiser. */
-const nu = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** Enlève accents et casse, pour comparer des libellés écrits par des humains. */
+const nu = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Les mots d'un libellé, une fois réduits : « Retrait FAP / DPF » → [retrait, fap, dpf]. */
+const motsDe = (texte) => nu(texte).split(/[^a-z0-9]+/).filter(Boolean);
+
+/*
+ * LES NOMS SOUS LESQUELS UN PROGRAMME SE RECONNAÎT.
+ *
+ * « FAP / DPF » en a deux, et le second est celui qu'emploient les confrères
+ * et les fiches constructeur : DPF, SCR, TCU, popcorn. N'en garder que le
+ * premier — ce que faisait une première version — rendait invisible une ligne
+ * « Retrait DPF », donc faisait refacturer le programme.
+ *
+ * DEUX EXIGENCES, PARCE QUE LES DEUX ERREURS NE COÛTENT PAS PAREIL.
+ *
+ * Pour CHOISIR une prestation à facturer, on exige quatre lettres : « clé » se
+ * retrouve dans « clé à choc » et dans « toutes clés perdues », « egr » dans
+ * « nettoyage vanne EGR » qui est de la mécanique. Se tromper là, c'est écrire
+ * sur la facture d'un client une ligne à 280 € pour un travail qui en valait
+ * 110, et le lui décrire de travers. Ces programmes-là n'ont donc pas de
+ * repli : il faut les déclarer dans les Tarifs.
+ *
+ * Pour RECONNAÎTRE qu'un programme est déjà facturé, trois lettres suffisent.
+ * Se tromper là ne fait que taire une alerte — c'est l'état d'avant, et ça se
+ * voit en regardant. Ne PAS reconnaître une ligne « Retrait FAP » tapée à la
+ * main, en revanche, ferait poser une seconde ligne : une facture en double.
+ * Entre une alerte muette et une facture en double, le choix est clair. Et le
+ * risque est tenu par ailleurs : ce repli ne regarde qu'une ligne
+ * électronique ou forfaitaire qui ne vient d'aucune prestation du catalogue.
+ */
+function nomsDuProgramme(def, mini) {
+  return nu(def.nom).split(/\s*\/\s*/)
+    .map(x => x.trim())
+    .filter(x => x.length >= (mini || 4));
+}
+
+/** Vrai si le libellé contient l'un des noms du programme, en mot entier. */
+function libelleDesigne(texte, noms) {
+  if (!noms.length) return false;
+  const mots = motsDe(texte);
+  return noms.some(n => {
+    const morceaux = n.split(/[^a-z0-9]+/).filter(Boolean);
+    return morceaux.length === 1
+      ? mots.includes(morceaux[0])
+      : morceaux.every(m => mots.includes(m));
+  });
+}
 
 /**
  * La prestation du catalogue qui facture ce programme-là.
  *
- * D'abord le champ `modifs`, qui est la déclaration explicite du garage.
- * À défaut, le libellé : un catalogue repris d'ailleurs n'a pas le champ
- * rempli, et « Retrait FAP / DPF » reste reconnaissable. Le plus précis
- * d'abord, donc, et jamais de devinette quand une déclaration existe.
+ * D'abord `modifs`, la déclaration explicite du garage. À défaut le libellé,
+ * en mot entier et sur une prestation électronique seulement.
+ *
+ * Et dans les deux cas : S'IL Y A PLUSIEURS CANDIDATES, ON NE CHOISIT PAS.
+ * Prendre la première du tableau, c'était proposer « Toutes clés perdues »
+ * à 280 € pour la programmation d'une clé qui en valait 110, et décrire au
+ * client un travail qui n'avait pas été fait. Une devinette n'a pas le droit
+ * d'écrire une ligne sur une facture : on rend null, l'écran affiche le
+ * programme sans prix et sans bouton, et le garage va trancher dans les
+ * Tarifs. C'est une minute de réglage contre une erreur de facturation.
+ *
+ * @returns {object|null} la prestation, ou null si aucune ou plusieurs
  */
 export function prestationQuiFacture(etat, cle) {
   const def = MODIFICATIONS_ELECTRO[cle];
   if (!def) return null;
   const actives = (etat.prestations || []).filter(p => p.actif);
 
-  const declaree = actives.find(p => (p.modifs || []).includes(cle));
-  if (declaree) return declaree;
+  const declarees = actives.filter(p => (p.modifs || []).includes(cle));
+  if (declarees.length) return declarees.length === 1 ? declarees[0] : null;
 
-  /* Le libellé, en dernier recours. On exige que le nom du programme tienne
-     entier dans le libellé : « EGR » dans « Retrait EGR » oui, mais pas
-     « Clé » dans « Clé à choc ». */
-  const nomNu = nu(def.nom).split(/\s*\/\s*/)[0].trim();
-  if (nomNu.length < 3) return null;
-  return actives.find(p => p.type === 'electro' && nu(p.libelle).includes(nomNu)) || null;
+  const noms = nomsDuProgramme(def, 4);
+  const trouvees = actives.filter(p => p.type === 'electro' && libelleDesigne(p.libelle, noms));
+  return trouvees.length === 1 ? trouvees[0] : null;
 }
 
-/** Vrai si une ligne du document facture ce programme. */
+/** Vrai si la prestation est DÉCLARÉE pour ce programme, et non déduite. */
+export function estDeclaree(presta, cle) {
+  return !!presta && (presta.modifs || []).includes(cle);
+}
+
+/**
+ * Vrai si une ligne du document facture ce programme.
+ *
+ * Trois chemins, du plus sûr au plus faible :
+ *  - la ligne vient de la prestation qui facture le programme ;
+ *  - elle porte son code ;
+ *  - son libellé nomme le programme.
+ *
+ * Le dernier ne s'applique qu'à une ligne susceptible de porter de
+ * l'électronique, et jamais à une ligne venue d'une AUTRE prestation du
+ * catalogue : « Nettoyage vanne EGR », qui est de la mécanique, faisait passer
+ * le retrait EGR logiciel pour facturé et éteignait l'alerte en silence —
+ * exactement le trou que tout ceci existe pour boucher.
+ */
 function ligneFacture(ligne, cle, presta) {
   if (!ligne || ligne.type === 'titre') return false;
   if (presta) {
     if (ligne.prestationId && ligne.prestationId === presta.id) return true;
     if (ligne.ref && presta.code && ligne.ref === presta.code) return true;
   }
+  /* Une ligne qui déclare venir d'une autre prestation a déjà dit ce qu'elle
+     facture, et ce n'est pas ce programme. */
+  if (ligne.prestationId) return false;
+  if (ligne.type !== 'electro' && ligne.type !== 'forfait') return false;
   const def = MODIFICATIONS_ELECTRO[cle];
   if (!def) return false;
-  const nomNu = nu(def.nom).split(/\s*\/\s*/)[0].trim();
-  if (nomNu.length < 3) return false;
-  return nu(ligne.libelle).includes(nomNu) || nu(ligne.detail).includes(nomNu);
+  const noms = nomsDuProgramme(def, 3);
+  return libelleDesigne(ligne.libelle, noms) || libelleDesigne(ligne.detail, noms);
 }
 
 /**
  * Les programmes écrits dans le boîtier pour ce dossier, et pour chacun : la
- * prestation qui le facture, son prix pour CE client, et s'il est déjà sur une
- * ligne du dossier.
+ * prestation qui le facture, son prix tel qu'il sera POSÉ sur la ligne, et
+ * s'il est déjà facturé.
  *
  * Seules comptent les interventions RÉUSSIES : un échec ne se facture pas, et
  * une intervention prévue n'a encore rien écrit.
  *
+ * ON COMPARE AUX LIGNES DU DOCUMENT QUI FACTURE. Si le dossier a déjà une
+ * facture, ce sont SES lignes qui comptent : la facture prend une copie figée
+ * des lignes du dossier et ne se resynchronise jamais. Comparer au dossier
+ * laissait donc éteindre l'alerte en ajoutant des lignes qui n'iraient nulle
+ * part, et le trou restait ouvert là où il coûte — sur la facture.
+ *
  * @param {object} etat
  * @param {object} dossier
  * @param {object} ctx  le contexte de prix du client (voir calculs.contexte)
- * @returns {object[]} [{ cle, nom, route, prestation, prix, facture }]
+ * @returns {object[]} [{ cle, nom, route, prestation, declaree, prix, facture }]
  */
 export function programmesDuDossier(etat, dossier, ctx) {
   if (!dossier) return [];
@@ -332,16 +410,30 @@ export function programmesDuDossier(etat, dossier, ctx) {
     }
   }
 
-  const lignes = Array.isArray(dossier.lignes) ? dossier.lignes : [];
+  const facture = dossier.factureId
+    ? (etat.factures || []).find(f => f.id === dossier.factureId) : null;
+  const lignes = Array.isArray(facture && facture.lignes) ? facture.lignes
+    : (Array.isArray(dossier.lignes) ? dossier.lignes : []);
+
   return cles.map(cle => {
     const def = MODIFICATIONS_ELECTRO[cle];
     const presta = prestationQuiFacture(etat, cle);
+    /* Le prix tel que la ligne sera posée : `ajouterPrestation` pré-remplit la
+       remise de la fiche client, donc l'annoncer sans elle faisait promettre
+       un montant que le dossier ne gagnait pas. */
+    const prix = presta
+      ? ligneChiffree({
+        qte: 1, prixHT: prixPrestation(presta, ctx),
+        remise: nombre(ctx && ctx.remiseClient, 0)
+      }, ctx).ht
+      : 0;
     return {
       cle,
       nom: def.nom,
       route: def.route !== false,
       prestation: presta,
-      prix: presta ? prixPrestation(presta, ctx) : 0,
+      declaree: estDeclaree(presta, cle),
+      prix,
       facture: lignes.some(l => ligneFacture(l, cle, presta))
     };
   });
@@ -350,23 +442,41 @@ export function programmesDuDossier(etat, dossier, ctx) {
 /**
  * Ce qui a été programmé et n'est sur aucune ligne.
  *
- * Deux listes, parce que ce ne sont pas deux fois le même problème :
+ * Trois listes, parce que ce ne sont pas trois fois le même problème :
  *
- * - `manquants` : le programme a une prestation au catalogue et un prix. C'est
- *   de l'argent qui part, et il y a un geste à faire.
- * - `sansTarif` : rien au catalogue ne le facture. Une réponse de pédale ou un
- *   hot start se règlent normalement DANS un Stage 1, et les réclamer chaque
- *   fois serait un reproche permanent qu'on apprendrait à ignorer. On les
- *   mentionne, sans les compter.
+ * - `manquants` : UNE ENTRÉE PAR PRESTATION, pas par programme. C'est de
+ *   l'argent qui part, et il y a un geste à faire. Le regroupement n'est pas
+ *   cosmétique : REP-08 facture le catalyseur ET la sonde lambda, c'est le
+ *   même passage au banc et la même prestation à 250 €. Une entrée par clé
+ *   annonçait 500 € et posait deux lignes — la correction censée récupérer de
+ *   l'argent oublié facturait en double.
+ * - `sansTarif` : rien au catalogue ne le facture, ou deux prestations le
+ *   facturent et on refuse de choisir. Une réponse de pédale ou un hot start
+ *   se règlent normalement DANS un Stage 1 ; les réclamer chaque fois serait
+ *   un reproche permanent qu'on apprendrait à ignorer. On les mentionne, sans
+ *   les compter.
+ * - `total` : la somme de `manquants`, donc une fois par prestation.
  *
  * @returns {object} { manquants:[...], sansTarif:[...], total }
  */
 export function programmesNonFactures(etat, dossier, ctx) {
   const dus = programmesDuDossier(etat, dossier, ctx).filter(x => !x.facture);
-  const manquants = dus.filter(x => x.prestation && nombre(x.prix, 0) > 0);
+
+  const parPrestation = new Map();
+  const sansTarif = [];
+  for (const x of dus) {
+    if (!x.prestation || nombre(x.prix, 0) <= 0) { sansTarif.push(x); continue; }
+    const deja = parPrestation.get(x.prestation.id);
+    if (deja) { deja.noms.push(x.nom); deja.cles.push(x.cle); continue; }
+    parPrestation.set(x.prestation.id, Object.assign({}, x, {
+      noms: [x.nom], cles: [x.cle]
+    }));
+  }
+
+  const manquants = Array.from(parPrestation.values());
   return {
     manquants,
-    sansTarif: dus.filter(x => !x.prestation || nombre(x.prix, 0) <= 0),
+    sansTarif,
     total: manquants.reduce((s, x) => s + nombre(x.prix, 0), 0)
   };
 }

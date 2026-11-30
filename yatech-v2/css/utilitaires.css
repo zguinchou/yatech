@@ -13,6 +13,20 @@
 
 /* --- utilitaires de mise en page, comptés sur les doigts d'une main ------ */
 .pile      { display: flex; flex-direction: column; gap: var(--e-3); }
+/*
+ * L'ATTRIBUT `hidden` DOIT CACHER.
+ *
+ * Le navigateur le fait avec `[hidden] { display: none }` dans sa feuille par
+ * défaut — mais la moindre déclaration d'auteur l'emporte sur elle. Un
+ * `h('div.pile-s', …)` que l'on cache avec `noeud.hidden = true` restait donc
+ * parfaitement visible, parce que `.pile-s` pose `display: flex`.
+ *
+ * Trois endroits de l'outil en souffraient en silence, dont le bloc des
+ * programmes d'une prestation, qui s'affichait sur une vidange et jetait
+ * ensuite ce qui avait été coché. Une règle, une fois, pour tous.
+ */
+[hidden] { display: none !important; }
+
 .pile-s    { display: flex; flex-direction: column; gap: var(--e-2); }
 .rang      { display: flex; align-items: center; gap: var(--e-3); }
 .rang-s    { display: flex; align-items: center; gap: var(--e-2); }

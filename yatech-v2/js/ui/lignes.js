@@ -404,7 +404,11 @@ export function editeurLignes(o) {
                  pas le même prix selon l'écran qui l'ajoutait : remisée depuis
                  le dossier, plein tarif depuis l'éditeur de lignes du devis.
                  Deux documents pour une seule voiture, deux montants. */
-              remise: nombre(ctx && ctx.remiseClient, 0)
+              remise: nombre(ctx && ctx.remiseClient, 0),
+              /* Comme `act.ajouterPrestation` : la mention part avec la ligne,
+                 sinon elle ne figure sur le document du client que si la ligne
+                 a été ajoutée depuis l'autre écran. */
+              horsRoute: !!p.horsRoute
             });
             /* Une main-d'œuvre sans prix fixé se facture au temps : la quantité
                est le nombre d'heures, le prix unitaire le taux horaire. */

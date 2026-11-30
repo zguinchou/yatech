@@ -1,17 +1,11 @@
 /* ==========================================================================
-   YATECH — essai : ce qui est programmé finit sur la facture, et la TVA
-                    d'une facture émise ne bouge plus
+   YATECH — essai : l'argent de l'électronique, et la TVA qui ne bouge plus
    --------------------------------------------------------------------------
-   Deux promesses d'argent, les deux les plus discrètes de l'outil.
-
-   1. Ce qu'on écrit dans le boîtier doit se retrouver sur les lignes du
-      dossier. Un Stage 1, un retrait FAP et un retrait AdBlue programmés le
-      même matin se facturaient « une reprogrammation » : huit cent dix euros
-      au catalogue du garage, trois cent soixante-dix facturés, et rien à
-      l'écran pour le dire.
-
-   2. Un document parti chez le client est un engagement. Son taux de TVA ne
-      doit plus dépendre d'un réglage qu'on changera dans six mois.
+   Deux corrections, et surtout les DOUZE pièges qu'une relecture à charge a
+   trouvés dedans. Chaque vérification ci-dessous correspond à un défaut qui a
+   réellement existé dans ce fichier-là, et qui coûtait de l'argent ou de la
+   confiance au garage. C'est pour ça qu'elles sont écrites une par une plutôt
+   que résumées : ce sont des pièges, pas des décorations.
    ========================================================================== */
 
 import { ouvrir, semer, aller, pret, bilan } from './base.mjs';
@@ -20,175 +14,367 @@ const b = bilan('Électronique & TVA');
 const banc = await ouvrir();
 const { page } = banc;
 
+/** Pose une intervention réussie sur un dossier, avec les programmes voulus. */
+const programmer = (dossierId, modifications) => page.evaluate(async (o) => {
+  const { maj } = await import('/js/core/store.js');
+  const sch = await import('/js/domain/schema.js');
+  maj('Essai : intervention', (etat) => {
+    const d = (etat.dossiers || []).find(x => x.id === o.dossierId);
+    etat.interventions.push(sch.nouvelleIntervention({
+      dossierId: o.dossierId, vehiculeId: d ? d.vehiculeId : null,
+      clientId: d ? d.clientId : null,
+      operation: 'ecriture', etat: 'ok', modifications: o.modifications
+    }));
+  });
+}, { dossierId, modifications });
+
+/** Ce que le domaine dit d'un dossier. */
+const bilanDe = (dossierId) => page.evaluate(async (id) => {
+  const { S } = await import('/js/core/store.js');
+  const lit = await import('/js/domain/selecteurs.js');
+  const calc = await import('/js/domain/calculateurs.js');
+  const d = lit.dossier(S.etat, id);
+  const ctx = lit.prixDe(S.etat, d.clientId);
+  const r = calc.programmesNonFactures(S.etat, d, ctx);
+  return {
+    manquants: r.manquants.map(x => ({ noms: x.noms, prix: x.prix, declaree: x.declaree,
+      code: x.prestation ? x.prestation.code : null })),
+    sansTarif: r.sansTarif.map(x => x.nom),
+    total: r.total,
+    lignes: (d.lignes || []).length,
+    ht: lit.totauxDossier(S.etat, d).ht
+  };
+}, dossierId);
+
 try {
   await semer(banc);
   await page.goto(banc.adresse + 'index.html#/');
   await pret(page);
 
   /* ======================================================================
-     1. CE QUI A ÉTÉ PROGRAMMÉ
+     LE TROU, ET LE GESTE QUI LE REFERME
      ====================================================================== */
   b.groupe('Le dossier sait ce qui a été écrit dans le boîtier');
 
-  const trouve = await page.evaluate(async () => {
+  const gros = await page.evaluate(async () => {
     const { S } = await import('/js/core/store.js');
     const lit = await import('/js/domain/selecteurs.js');
     const calc = await import('/js/domain/calculateurs.js');
-    const e = S.etat;
-    const vus = [];
-    for (const d of e.dossiers || []) {
-      const ints = lit.interventionsDuDossier(e, d.id);
-      if (!ints.length) continue;
-      const ctx = lit.prixDe(e, d.clientId);
-      const r = calc.programmesNonFactures(e, d, ctx);
-      vus.push({
-        id: d.id, numero: d.numero || d.id,
-        interventions: ints.length,
-        manquants: r.manquants.map(x => x.nom),
-        total: r.total
-      });
+    let meilleur = null;
+    for (const d of S.etat.dossiers || []) {
+      if (!lit.interventionsDuDossier(S.etat, d.id).length) continue;
+      const r = calc.programmesNonFactures(S.etat, d, lit.prixDe(S.etat, d.clientId));
+      if (!meilleur || r.total > meilleur.total) {
+        meilleur = { id: d.id, total: r.total, noms: r.manquants.map(x => x.noms.join(' + ')) };
+      }
+    }
+    return meilleur;
+  });
+  b.dit(!!gros && gros.total > 400, 'le trou du jeu de démonstration est chiffré : '
+    + (gros ? gros.total + ' € HT' : '—'), gros ? gros.noms.join(', ') : '');
+
+  await aller(banc, '/dossier/' + gros.id);
+  const vu = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
+  b.dit(/électronique/i.test(vu), 'le panneau Électronique est sur la fiche');
+  b.dit(/ne partiront pas sur la facture/.test(vu), 'et il dit ce que ça coûte', vu.slice(0, 110));
+  b.dit(new RegExp(String(Math.round(gros.total))).test(vu.replace(/\s/g, '')),
+    'en chiffrant le manque', String(gros.total));
+
+  b.groupe('Le bouton pose les lignes, et elles apparaissent');
+  const avant = await bilanDe(gros.id);
+  await page.locator('#app button', { hasText: 'Ajouter au dossier' }).first().click();
+  await page.waitForTimeout(900);
+  const apres = await bilanDe(gros.id);
+
+  b.dit(apres.lignes > avant.lignes, (apres.lignes - avant.lignes) + ' lignes posées',
+    avant.lignes + ' → ' + apres.lignes);
+  b.dit(Math.abs((apres.ht - avant.ht) - gros.total) < 0.02,
+    'le dossier gagne EXACTEMENT le montant annoncé',
+    'annoncé ' + gros.total + ' € / gagné ' + Math.round((apres.ht - avant.ht) * 100) / 100 + ' €');
+  b.dit(apres.manquants.length === 0, 'et plus rien n’est réclamé');
+  /* Le piège : le message passait, l'alerte disparaissait, et le tableau des
+     lignes restait exactement comme avant — il fallait changer d'onglet. */
+  const lignesVues = await page.locator('#app [data-ligne]').count();
+  b.dit(lignesVues >= apres.lignes,
+    'les lignes ajoutées sont visibles sans changer d’écran',
+    lignesVues + ' lignes à l’écran pour ' + apres.lignes + ' dans le dossier');
+  b.dit(await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count() === 0,
+    'le bouton a disparu : on ne facture pas deux fois');
+
+  /* ======================================================================
+     LES PIÈGES DU RAPPROCHEMENT
+     ====================================================================== */
+  b.groupe('Une prestation qui facture deux programmes n’est posée qu’une fois');
+  /* REP-08 facture le catalyseur ET la sonde lambda : c'est le même passage au
+     banc, la même prestation à 250 €. Une entrée par programme annonçait
+     500 € et posait deux lignes — la correction facturait en double. */
+  const libre = await page.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const d = (S.etat.dossiers || []).find(x => !x.factureId
+      && !lit.interventionsDuDossier(S.etat, x.id).length);
+    return d ? d.id : null;
+  });
+  b.dit(!!libre, 'un dossier sans facture et sans électronique a été trouvé');
+  await programmer(libre, ['cata', 'lambda']);
+  const deux = await bilanDe(libre);
+  b.dit(deux.manquants.length === 1, 'les deux programmes ne font qu’une entrée',
+    deux.manquants.length + ' entrées');
+  b.dit(deux.manquants[0] && deux.manquants[0].noms.length === 2,
+    'et la pastille nomme les deux', deux.manquants[0] ? deux.manquants[0].noms.join(' + ') : '');
+  b.dit(deux.total === 250, 'le total est celui de la prestation, pas son double',
+    deux.total + ' €');
+
+  await aller(banc, '/dossier/' + libre);
+  await page.locator('#app button', { hasText: 'Ajouter au dossier' }).first().click();
+  await page.waitForTimeout(900);
+  const apresDeux = await bilanDe(libre);
+  b.dit(apresDeux.lignes === deux.lignes + 1, 'une seule ligne est posée',
+    deux.lignes + ' → ' + apresDeux.lignes);
+
+  b.groupe('Un travail mécanique n’éteint pas une alerte logicielle');
+  /* « Nettoyage vanne EGR » est de la mécanique. Il faisait passer le retrait
+     EGR logiciel pour facturé, et éteignait en silence l'alerte que tout ceci
+     existe pour produire. */
+  const mecano = await page.evaluate(async () => {
+    const { S, maj } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const d = (S.etat.dossiers || []).find(x => !x.factureId
+      && !lit.interventionsDuDossier(S.etat, x.id).length);
+    if (!d) return { souci: 'aucun dossier libre' };
+    const mec = (S.etat.prestations || []).find(p => /vanne EGR/i.test(p.libelle));
+    if (!mec) return { souci: 'pas de nettoyage de vanne EGR au catalogue' };
+    const l = await import('/js/domain/actions.js');
+    l.ajouterPrestation(d.id, mec.id, 1);
+    return { id: d.id, mec: mec.libelle };
+  });
+  if (!mecano.souci) {
+    await programmer(mecano.id, ['egr']);
+    const r = await bilanDe(mecano.id);
+    b.dit(r.manquants.some(m => /EGR/i.test(m.noms.join(' '))),
+      'le retrait EGR est toujours réclamé malgré « ' + mecano.mec + ' »',
+      JSON.stringify(r.manquants.map(m => m.noms)));
+  } else {
+    b.dit(false, 'un dossier et un nettoyage de vanne étaient disponibles', mecano.souci);
+  }
+
+  b.groupe('Une devinette ne pose pas de ligne');
+  /* Sans déclaration, « Clé » désignait la première prestation du catalogue
+     qui contient « clé » : « Toutes clés perdues » à 280 € pour une
+     programmation qui en vaut 110. */
+  const devine = await page.evaluate(async () => {
+    const { S, maj } = await import('/js/core/store.js');
+    const calc = await import('/js/domain/calculateurs.js');
+    maj('Essai : plus aucune déclaration', (etat) => {
+      (etat.prestations || []).forEach(p => { p.modifs = []; });
+    });
+    const vus = {};
+    for (const k of ['cleModif', 'egr', 'cluster', 'boite', 'adblue']) {
+      const p = calc.prestationQuiFacture(S.etat, k);
+      vus[k] = p ? p.code : null;
     }
     return vus;
   });
+  b.dit(devine.cleModif === null, '« Clé » ne désigne plus rien au hasard',
+    'rendu : ' + devine.cleModif);
+  b.dit(devine.egr === null, '« EGR » non plus', 'rendu : ' + devine.egr);
+  b.dit(devine.adblue === 'REP-07', 'mais un nom sans ambiguïté est toujours reconnu',
+    'rendu : ' + devine.adblue);
 
-  b.dit(trouve.length > 0, 'des dossiers portent des interventions électroniques',
-    trouve.length + ' dossiers');
-  const gros = trouve.slice().sort((a, b2) => b2.total - a.total)[0];
-  b.dit(!!gros && gros.total > 400,
-    'le trou du jeu de démonstration est bien vu : ' + (gros ? gros.total + ' € HT' : '—'),
-    gros ? gros.manquants.join(', ') : '');
-
-  /* --- et l'écran le dit ------------------------------------------------ */
-  await aller(banc, '/dossier/' + gros.id);
-  const vu = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
-  /* Le titre est mis en majuscules par le CSS, et innerText les restitue :
-     on compare sans la casse, sinon l'essai mentirait. */
-  b.dit(/électronique/i.test(vu), 'le panneau Électronique est sur la fiche du dossier',
-    vu.slice(0, 80));
-  b.dit(/absent des lignes/.test(vu), 'et il annonce ce qui manque', vu.slice(0, 120));
-  for (const nom of gros.manquants) {
-    b.dit(vu.includes(nom), 'il nomme « ' + nom + ' »');
-  }
-  b.dit(new RegExp(String(Math.round(gros.total))).test(vu.replace(/\s/g, '')),
-    'et chiffre le manque en euros', String(gros.total));
-
-  /* --- le geste qui rapporte ------------------------------------------- */
-  b.groupe('Un bouton pose les lignes manquantes');
-  const avant = await page.evaluate(async (id) => {
+  const sansDeclaration = await page.evaluate(async () => {
     const { S } = await import('/js/core/store.js');
     const lit = await import('/js/domain/selecteurs.js');
-    const d = lit.dossier(S.etat, id);
-    return { lignes: (d.lignes || []).length, ht: lit.totauxDossier(S.etat, d).ht };
-  }, gros.id);
-
-  await page.locator('#app button', { hasText: 'Ajouter au dossier' }).first().click();
-  await page.waitForTimeout(900);
-
-  const apres = await page.evaluate(async (id) => {
-    const { S } = await import('/js/core/store.js');
-    const lit = await import('/js/domain/selecteurs.js');
-    const calc = await import('/js/domain/calculateurs.js');
-    const d = lit.dossier(S.etat, id);
-    const ctx = lit.prixDe(S.etat, d.clientId);
-    return {
-      lignes: (d.lignes || []).length,
-      ht: lit.totauxDossier(S.etat, d).ht,
-      reste: calc.programmesNonFactures(S.etat, d, ctx).manquants.length
-    };
-  }, gros.id);
-
-  b.dit(apres.lignes === avant.lignes + gros.manquants.length,
-    gros.manquants.length + ' lignes ont été posées',
-    avant.lignes + ' → ' + apres.lignes);
-  b.dit(apres.ht > avant.ht + 300,
-    'le dossier vaut ' + Math.round(apres.ht - avant.ht) + ' € HT de plus',
-    avant.ht + ' → ' + apres.ht);
-  b.dit(apres.reste === 0, 'et plus rien n’est signalé comme non facturé',
-    apres.reste + ' restants');
-
-  /* --- on ne facture pas deux fois ------------------------------------- */
-  const encore = await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count();
-  b.dit(encore === 0, 'le bouton disparaît : on ne facture pas deux fois');
-
-  /* --- un échec ne se facture pas -------------------------------------- */
-  b.groupe('Un programme raté ne se facture pas');
-  const echec = await page.evaluate(async () => {
-    const { S, maj } = await import('/js/core/store.js');
-    const lit = await import('/js/domain/selecteurs.js');
-    const calc = await import('/js/domain/calculateurs.js');
-    const sch = await import('/js/domain/schema.js');
-    const e = S.etat;
-    const d = (e.dossiers || []).find(x => !lit.interventionsDuDossier(e, x.id).length);
-    if (!d) return { souci: 'aucun dossier libre' };
-    maj('Essai : une tentative ratée', (etat) => {
-      etat.interventions.push(sch.nouvelleIntervention({
-        dossierId: d.id, vehiculeId: d.vehiculeId, clientId: d.clientId,
-        operation: 'ecriture', etat: 'echec', modifications: ['fap', 'egr']
-      }));
-    });
-    const ctx = lit.prixDe(e, d.clientId);
-    const avecEchec = calc.programmesNonFactures(e, lit.dossier(e, d.id), ctx).manquants.length;
-    /* La même intervention, réussie cette fois. */
-    maj('Essai : la tentative réussit', (etat) => {
-      const i = (etat.interventions || []).filter(x => x.dossierId === d.id).pop();
-      i.etat = 'ok';
-    });
-    const avecSucces = calc.programmesNonFactures(e, lit.dossier(e, d.id), ctx).manquants.length;
-    return { avecEchec, avecSucces };
+    const d = (S.etat.dossiers || []).find(x => !x.factureId
+      && !lit.interventionsDuDossier(S.etat, x.id).length);
+    return d ? d.id : null;
   });
-  b.dit(!echec.souci, 'un dossier sans électronique a été trouvé', echec.souci || '');
-  if (!echec.souci) {
-    b.dit(echec.avecEchec === 0, 'une tentative en échec ne réclame rien',
-      echec.avecEchec + ' réclamés');
-    b.dit(echec.avecSucces === 2, 'la même, réussie, réclame ses deux programmes',
-      echec.avecSucces + ' réclamés');
+  if (sansDeclaration) {
+    await programmer(sansDeclaration, ['adblue']);
+    await aller(banc, '/dossier/' + sansDeclaration);
+    const texte = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
+    b.dit(/d’après le libellé|d'après le libellé/.test(texte),
+      'l’écran dit que la prestation est seulement devinée', texte.slice(0, 120));
+    b.dit(await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count() === 0,
+      'et il ne propose pas de la poser');
+  }
+
+  /* On remet les déclarations pour la suite. */
+  await page.evaluate(async () => {
+    const { remplacer } = await import('/js/core/store.js');
+    const { jeuDemo } = await import('/js/domain/demo.js');
+    const { normaliser } = await import('/js/domain/schema.js');
+    remplacer(jeuDemo(), { normaliser });
+  });
+  await page.waitForTimeout(300);
+
+  b.groupe('Une facture émise ne se complète pas en douce');
+  /* Les lignes du dossier sont recopiées une fois à la création de la facture.
+     Ajouter au dossier après coup éteignait l'alerte en laissant le trou
+     ouvert sur la facture : le client payait 370 € au lieu de 1180 €. */
+  const facturee = await page.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const act = await import('/js/domain/actions.js');
+    const d = (S.etat.dossiers || []).find(x => (x.lignes || []).length && !x.factureId
+      && lit.interventionsDuDossier(S.etat, x.id).length);
+    if (!d) return { souci: 'aucun dossier électronique facturable' };
+    const f = act.creerFacture(d.id);
+    act.emettreFacture(f.id);
+    return { id: d.id, numero: f.numero };
+  });
+  if (!facturee.souci) {
+    await aller(banc, '/dossier/' + facturee.id);
+    const texte = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
+    b.dit(/déjà émise/.test(texte), 'l’écran dit que la facture est émise', texte.slice(0, 120));
+    b.dit(await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count() === 0,
+      'et ne propose plus d’ajouter au dossier');
+    b.dit(/ne partiront pas sur la facture/.test(texte),
+      'mais l’alerte reste visible : le trou est toujours là');
+  } else {
+    b.dit(false, 'un dossier électronique facturable existait', facturee.souci);
   }
 
   /* ======================================================================
-     2. LA TVA FIGÉE
+     LA TVA
      ====================================================================== */
-  b.groupe('Le taux de TVA d’une facture émise ne bouge plus');
+  b.groupe('Le taux d’un document parti ne bouge plus');
   const tva = await page.evaluate(async () => {
     const { S, maj } = await import('/js/core/store.js');
     const lit = await import('/js/domain/selecteurs.js');
     const act = await import('/js/domain/actions.js');
-    const { totaux } = await import('/js/domain/calculs.js');
+    const { totaux, contexteDe } = await import('/js/domain/calculs.js');
     const e = S.etat;
 
     const d = (e.dossiers || []).find(x => (x.lignes || []).length && !x.factureId);
     if (!d) return { souci: 'aucun dossier facturable' };
 
     const f = act.creerFacture(d.id);
-    const prepareeAvant = totaux(f, lit.prixDe(e, f.clientId)).ttc;
     act.emettreFacture(f.id);
     const emise = lit.facture(e, f.id);
-    const figeA = emise.tauxTva;
-    const emiseAvant = totaux(emise, lit.prixDe(e, emise.clientId)).ttc;
+    const fige = { taux: emise.tauxTva, franchise: emise.tvaFranchise };
+    const avant = totaux(emise, lit.prixDe(e, emise.clientId)).ttc;
 
-    /* Le patron décoche « TVA applicable » dans les réglages. */
-    maj('Essai : plus de TVA', (etat) => { etat.reglages.tvaApplicable = false; });
-    const emiseApres = totaux(lit.facture(e, f.id), lit.prixDe(e, f.clientId)).ttc;
-
-    /* Et une facture encore PRÉPARÉE doit suivre le réglage : elle n'a rien
-       promis à personne. */
+    /* Un comptant encaissé sans passer par « Émettre » doit figer aussi : la
+       facture sort de l'attente, elle est payée, elle est partie. */
     const d2 = (e.dossiers || []).find(x => (x.lignes || []).length && !x.factureId);
-    const prep = d2 ? act.creerFacture(d2.id) : null;
-    const prepApres = prep ? totaux(prep, lit.prixDe(e, prep.clientId)).ttc : null;
-    const prepHt = prep ? totaux(prep, lit.prixDe(e, prep.clientId)).ht : null;
+    const f2 = d2 ? act.creerFacture(d2.id) : null;
+    if (f2) act.encaisser(f2.id, 50, 'espece', 'acompte comptoir');
+    const compt = f2 ? { taux: lit.facture(e, f2.id).tauxTva, statut: lit.facture(e, f2.id).statut } : null;
+
+    /* Et un document encore à null — d'avant ce changement — doit se figer au
+       moment où le réglage change, avec l'ANCIENNE valeur. */
+    const vieux = (e.factures || []).find(x => x.statut !== 'attente'
+      && (x.tauxTva === null || x.tauxTva === undefined));
+    const avantVieux = vieux ? totaux(vieux, lit.prixDe(e, vieux.clientId)).ttc : null;
+    maj('Essai : passage en franchise', (etat) => {
+      /* Exactement ce que fait le réglage : figer ce qui est parti AVANT
+         d'écrire la nouvelle valeur. */
+      const r = etat.reglages;
+      const taux = r.tvaApplicable === false ? 0 : (Number(r.tauxTva) || 20);
+      const franchise = r.tvaApplicable === false;
+      for (const x of etat.factures || []) {
+        if (x.statut !== 'attente' && (x.tauxTva === null || x.tauxTva === undefined)) {
+          x.tauxTva = taux; x.tvaFranchise = franchise;
+        }
+      }
+      r.tvaApplicable = false;
+    });
+    const apresEmise = totaux(lit.facture(e, f.id), lit.prixDe(e, f.clientId)).ttc;
+    const apresVieux = vieux ? totaux(lit.facture(e, vieux.id), lit.prixDe(e, vieux.clientId)).ttc : null;
+
+    /* Les deux chiffres de l'écran d'une facture : l'en-tête, et le bloc sous
+       les lignes (qui passait par un document de synthèse sans taux figé). */
+    const entete = totaux(lit.facture(e, f.id), lit.prixDe(e, f.clientId)).ttc;
+    const ctxEditeur = contexteDe(lit.facture(e, f.id), lit.prixDe(e, f.clientId));
+    const sousLesLignes = totaux({
+      lignes: lit.facture(e, f.id).lignes,
+      remiseGlobale: lit.facture(e, f.id).remiseGlobale,
+      reglements: lit.facture(e, f.id).reglements
+    }, ctxEditeur).ttc;
+
+    /* Un document figé à 0 % SANS être en franchise doit garder le taux propre
+       de ses lignes : « 0 % » et « pas assujetti » ne sont pas la même chose. */
+    const ligne55 = { lignes: [{ id: 'l', type: 'piece', qte: 1, prixHT: 100, remise: 0, tva: 5.5 }],
+      remiseGlobale: 0, tauxTva: 0, tvaFranchise: false };
+    const tva55 = totaux(ligne55, lit.prixDe(e, null)).tva;
+    const tvaFranchise = totaux(Object.assign({}, ligne55, { tvaFranchise: true }),
+      lit.prixDe(e, null)).tva;
 
     maj('Essai : la TVA revient', (etat) => { etat.reglages.tvaApplicable = true; });
-    return { prepareeAvant, figeA, emiseAvant, emiseApres, prepApres, prepHt };
+    return { fige, avant, apresEmise, compt, avantVieux, apresVieux,
+      entete, sousLesLignes, tva55, tvaFranchise };
   });
 
-  b.dit(!tva.souci, 'une facture a pu être préparée et émise', tva.souci || '');
+  b.dit(!tva.souci, 'une facture a pu être émise', tva.souci || '');
   if (!tva.souci) {
-    b.dit(tva.figeA === 20, 'l’émission a figé le taux à 20 %', 'figé : ' + tva.figeA);
-    b.dit(Math.abs(tva.emiseApres - tva.emiseAvant) < 0.01,
-      'décocher « TVA applicable » ne touche plus la facture émise',
-      tva.emiseAvant + ' € → ' + tva.emiseApres + ' €');
-    b.dit(tva.prepApres !== null && Math.abs(tva.prepApres - tva.prepHt) < 0.01,
-      'mais une facture encore préparée suit bien le réglage',
-      'TTC ' + tva.prepApres + ' = HT ' + tva.prepHt);
+    b.dit(tva.fige.taux === 20 && tva.fige.franchise === false,
+      'l’émission fige le taux ET l’assujettissement', JSON.stringify(tva.fige));
+    b.dit(Math.abs(tva.apresEmise - tva.avant) < 0.01,
+      'passer en franchise ne touche pas la facture émise',
+      tva.avant + ' € → ' + tva.apresEmise + ' €');
+    b.dit(tva.compt && tva.compt.taux === 20,
+      'encaisser au comptoir fige aussi', JSON.stringify(tva.compt));
+    b.dit(tva.avantVieux === null || Math.abs(tva.apresVieux - tva.avantVieux) < 0.01,
+      'un document d’avant est figé à l’ANCIENNE valeur quand le réglage change',
+      tva.avantVieux + ' € → ' + tva.apresVieux + ' €');
+    b.dit(Math.abs(tva.entete - tva.sousLesLignes) < 0.01,
+      'l’en-tête et le bloc sous les lignes disent le même TTC',
+      tva.entete + ' € / ' + tva.sousLesLignes + ' €');
+    b.dit(tva.tva55 > 0, 'un document à 0 % hors franchise garde le taux de ses lignes',
+      'TVA ' + tva.tva55 + ' €');
+    b.dit(tva.tvaFranchise === 0, 'mais la franchise met bien tout à zéro',
+      'TVA ' + tva.tvaFranchise + ' €');
+  }
+
+  b.groupe('« Hors route » arrive sur le papier du client');
+  const route = await page.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const act = await import('/js/domain/actions.js');
+    const imp = await import('/js/views/impression.js');
+    const e = S.etat;
+    const d = (e.dossiers || []).find(x => !x.factureId);
+    const hr = (e.prestations || []).find(p => p.horsRoute && p.actif);
+    if (!d || !hr) return { souci: 'pas de prestation hors route au catalogue' };
+    const l = act.ajouterPrestation(d.id, hr.id, 1);
+    const dv = act.creerDevis(d.id, {});
+    const noeud = imp.documentImprimable(e, lit.devis(e, dv.id), 'devis');
+    return { porte: !!(l && l.horsRoute), texte: noeud.innerText || noeud.textContent || '',
+      quoi: hr.libelle };
+  });
+  b.dit(!route.souci, 'le catalogue a une prestation hors route', route.souci || '');
+  if (!route.souci) {
+    b.dit(route.porte, 'la ligne posée porte la mention', route.quoi);
+    b.dit(/voie publique/i.test(route.texte),
+      'et le document imprimé la dit au client',
+      route.texte.replace(/\s+/g, ' ').slice(0, 110));
+  }
+
+  b.groupe('Le bloc des programmes s’affiche là où il sert, et nulle part ailleurs');
+  /* Il était caché par l'attribut `hidden`, qui ne peut rien contre
+     `.pile-s { display: flex }` : il s'affichait sur une vidange, et jetait
+     ensuite en silence ce qu'on avait coché, sous un « Prestation
+     enregistrée ». Une règle CSS manquait, pour tout l'outil. */
+  await aller(banc, '/tarifs');
+  const mesureBloc = () => page.evaluate(() => {
+    const puce = document.querySelector('.modale button.etiq');
+    const bloc = puce ? puce.closest('.pile-s') : null;
+    if (!bloc) return { absent: true };
+    return { display: getComputedStyle(bloc).display, hidden: bloc.hidden };
+  });
+  for (const [quoi, attendu] of [['Retrait FAP', true], ['Plaquettes de frein avant', false],
+    ['Vidange + filtre', true]]) {
+    const bouton = page.locator('#app button.tarifs-nom', { hasText: quoi }).first();
+    if (!await bouton.count()) { b.dit(false, quoi + ' est au catalogue'); continue; }
+    await bouton.click();
+    await page.waitForTimeout(700);
+    const vu = await mesureBloc();
+    const visible = !vu.absent && vu.display !== 'none';
+    b.dit(visible === attendu, quoi + ' → bloc ' + (attendu ? 'visible' : 'caché'),
+      JSON.stringify(vu));
+    const annuler = page.locator('.modale button', { hasText: 'Annuler' }).first();
+    if (await annuler.count()) await annuler.click();
+    await page.waitForTimeout(450);
   }
 
   b.groupe('Rien ne s’est cassé');

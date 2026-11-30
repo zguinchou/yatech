@@ -27,7 +27,7 @@ import { borne, jour0, ecartJours, pluriel, nombre } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import * as ebp from '../domain/ebp.js';
-import { totaux, verifierDocument } from '../domain/calculs.js';
+import { totaux, contexteDe, verifierDocument } from '../domain/calculs.js';
 import { MODES_REGLEMENT, STATUTS_FACTURE } from '../domain/schema.js';
 import { editeurLignes } from '../ui/lignes.js';
 import { champ, pastilleFacture, plaque, lienTel, lienMail, fil } from '../ui/widgets.js';
@@ -282,7 +282,13 @@ function panneauLignes(ecran, f) {
   const editeur = editeurLignes({
     etat: e,
     lignes: f.lignes,
-    ctx: lit.prixDe(e, f.clientId),
+    /* Le contexte DU DOCUMENT, pas celui des réglages du jour. L'éditeur
+       fabrique un document de synthèse pour ses totaux, qui ne porte pas le
+       taux figé : il affichait donc, à dix centimètres de l'en-tête, un TTC
+       calculé au taux d'aujourd'hui sur un document figé en mars. Deux
+       chiffres qui se contredisent sur le même écran, et c'est celui du bas
+       qu'on lit au client au téléphone. */
+    ctx: contexteDe(f, lit.prixDe(e, f.clientId)),
     remise: f.remiseGlobale,
     lecture: !modifiable,
     /* Les règlements descendent jusqu'au bloc des totaux : c'est lui qui

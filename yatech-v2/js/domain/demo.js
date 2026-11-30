@@ -103,7 +103,7 @@ export function catalogueDepart() {
     p('COD-05', 'Codage injecteurs (IMA / correction)',       'Codage','electro',1,   120, 95, { modifs: ['injecteurs'] }),
     p('COD-06', 'Correction compteur après réparation',       'Codage','electro',1,   140, 110, { modifs: ['cluster'] }),
     p('COD-07', 'Codage boîtier confort / BSI',               'Codage','electro',1.5, 170, 135),
-    p('COD-08', 'Adaptation calculateur de boîte',            'Codage','electro',2,   240, 190, { credits: 1, modifs: ['boite'] }),
+    p('COD-08', 'Adaptation calculateur de boîte',            'Codage','electro',2,   240, 190, { credits: 1 }),
 
     /* --- prestations pour confrères ---------------------------------------- */
     p('PRO-01', 'Intervention électronique sur véhicule confrère','Confrères','electro',1, 0, 0,

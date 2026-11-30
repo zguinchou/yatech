@@ -176,8 +176,26 @@ export function ligneChiffree(ligne, ctx) {
 export function contexteDe(doc, ctx) {
   const c = ctx || contexte({});
   if (!doc || doc.tauxTva === null || doc.tauxTva === undefined) return c;
-  const fige = nombre(doc.tauxTva, 0);
-  return Object.assign({}, c, { tva: fige, tvaApplicable: fige > 0 });
+  /*
+   * « 0 % » et « pas assujetti » ne sont pas la même chose, et les confondre
+   * coûte deux fois.
+   *
+   * Déduire l'assujettissement du taux — « figé à 0, donc en franchise » —
+   * faisait disparaître le taux propre d'une ligne (une pièce à 5,5 %, c'est
+   * rare mais ça existe, et le reste du fichier le prévoit) et faisait
+   * imprimer la mention « TVA non applicable, art. 293 B » sur un document
+   * qui n'y avait pas droit.
+   *
+   * Et dans l'autre sens : lire l'assujettissement dans les réglages du jour
+   * annulerait le gel. Un document figé à 20 % dans un garage passé en
+   * franchise doit rester à 20 %, sinon on n'a rien gelé du tout.
+   *
+   * Les deux informations sont donc figées ensemble, et relues ensemble.
+   */
+  return Object.assign({}, c, {
+    tva: nombre(doc.tauxTva, 0),
+    tvaApplicable: doc.tvaFranchise !== true
+  });
 }
 
 export function totaux(doc, ctx) {

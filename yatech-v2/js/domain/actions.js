@@ -146,6 +146,7 @@ export function ajouterPrestation(dossierId, prestationId, qte) {
       /* La remise de la fiche client pré-remplit la ligne : elle se voit, et
          on peut la retirer d'un geste si elle ne s'applique pas ici. */
       remise: nombre(cli && cli.remise, 0),
+      horsRoute: !!p.horsRoute,
       prestationId: p.id
     });
     /* Une prestation de main-d'œuvre se facture au temps : la quantité, c'est
@@ -506,10 +507,7 @@ export function envoyerDevis(devisId) {
     dv.envoyeLe = Date.now();
     /* Le devis parti est un engagement de prix, TVA comprise : le TTC que le
        client a sous les yeux doit rester celui-là, quoi qu'on règle ensuite. */
-    if (dv.tauxTva === null || dv.tauxTva === undefined) {
-      const ctx = lit.prixDe(e, dv.clientId);
-      dv.tauxTva = ctx.tvaApplicable ? nombre(ctx.tva, 0) : 0;
-    }
+    figerLaTvaDe(e, dv);
     dv.maj = Date.now();
     /* Le dossier passe en attente de réponse : c'est l'état réel, et le
        tableau de l'atelier doit le montrer sans qu'on y pense. */
@@ -596,6 +594,26 @@ export function creerFacture(dossierId, champs) {
   }, { cible: { type: 'dossiers', id: dossierId } });
 }
 
+/*
+ * FIGER LA TVA D'UN DOCUMENT QUI PART.
+ *
+ * Trois portes mènent dehors — émettre une facture, envoyer un devis,
+ * encaisser au comptoir sans passer par « émettre ». Les trois doivent figer,
+ * sinon la plus discrète laisse une facture payée se faire recalculer six mois
+ * plus tard et partir en relance chez une cliente qui a tout réglé.
+ *
+ * On fige le taux ET l'assujettissement : « 0 % » et « pas assujetti » ne sont
+ * pas la même chose, et un document à 0 % hors franchise n'a pas à porter la
+ * mention de l'article 293 B.
+ */
+function figerLaTvaDe(etat, doc) {
+  if (!doc || (doc.tauxTva !== null && doc.tauxTva !== undefined)) return doc;
+  const ctx = lit.prixDe(etat, doc.clientId);
+  doc.tauxTva = ctx.tvaApplicable ? nombre(ctx.tva, 0) : 0;
+  doc.tvaFranchise = !ctx.tvaApplicable;
+  return doc;
+}
+
 export function emettreFacture(factureId) {
   return maj('Facture émise', (e) => {
     const f = lit.facture(e, factureId);
@@ -607,10 +625,7 @@ export function emettreFacture(factureId) {
        facture et non plus aux réglages : ce qui est parti chez le client et
        dans EBP ne doit pas se recalculer parce qu'on a changé un réglage six
        mois plus tard. */
-    if (f.tauxTva === null || f.tauxTva === undefined) {
-      const ctx = lit.prixDe(e, f.clientId);
-      f.tauxTva = ctx.tvaApplicable ? nombre(ctx.tva, 0) : 0;
-    }
+    figerLaTvaDe(e, f);
     f.maj = Date.now();
     return f;
   }, { cible: { type: 'factures', id: factureId } });
@@ -626,6 +641,12 @@ export function encaisser(factureId, montant, mode, note) {
 
     f.reglements.push({ id: id('reg'), quand: Date.now(), montant: m, mode: mode || 'cb', note: note || '', qui: qui() });
     if (!f.emiseLe) { f.emiseLe = Date.now(); }
+
+    /* Encaisser au comptoir sans passer par « Émettre » est le geste normal
+       d'un comptant : il fait sortir la facture de l'attente, donc il fige.
+       Et il fige AVANT de calculer le reste dû, sinon le statut « soldée » se
+       déciderait sur un taux qui n'est pas celui qu'on vient de fixer. */
+    figerLaTvaDe(e, f);
 
     const t = totaux(f, lit.prixDe(e, f.clientId));
     f.statut = t.reste <= 0.005 ? 'reglee' : (t.regle > 0 ? 'partiel' : 'emise');
