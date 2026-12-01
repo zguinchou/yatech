@@ -563,8 +563,15 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
   /* --- ce qu'on a commandé, et ce qu'on attend ---------------------------- */
   function refaireCommandes() {
     poser(zoneCommandes, panneauCommandes(e, d, () => {
+      /* La même fuite que le panneau électronique avait : recevoir une pièce
+         commandée change les lignes du dossier, et l'éditeur est juste
+         au-dessus. Sans ce repeint, la ligne reçue restait affichée comme
+         attendue jusqu'à ce qu'on change d'onglet. */
       refaireCommandes();
       refaireStock();
+      editeur.repeindre();
+      nbLignes = (d.lignes || []).length;
+      marquerServies();
       refaireOnglets();
     }));
   }

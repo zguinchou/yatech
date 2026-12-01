@@ -132,6 +132,78 @@ try {
   b.dit(apresDeux.lignes === deux.lignes + 1, 'une seule ligne est posée',
     deux.lignes + ' → ' + apresDeux.lignes);
 
+  b.groupe('Une ligne qui ne nomme qu’un des deux programmes suffit');
+  /* Le chemin résiduel : « Retrait catalyseur » tapé à la main nomme le
+     catalyseur et pas la sonde. Décidé programme par programme, le catalyseur
+     passait pour facturé, la sonde restait réclamée, et le bouton posait une
+     SECONDE ligne REP-08 — 500 € pour un travail à 250 €. Le drapeau se décide
+     donc par PRESTATION : ses programmes sont facturés ensemble ou pas. */
+  const mainLevee = await page.evaluate(async () => {
+    const { S, maj } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const calc = await import('/js/domain/calculateurs.js');
+    const sch = await import('/js/domain/schema.js');
+    const e = S.etat;
+    const d = (e.dossiers || []).find(x => !x.factureId
+      && !lit.interventionsDuDossier(e, x.id).length);
+    if (!d) return { souci: 'aucun dossier libre' };
+    maj('Essai : une ligne tapée à la main', (etat) => {
+      const x = lit.dossier(etat, d.id);
+      x.lignes.push(sch.nouvelleLigne({
+        type: 'electro', libelle: 'Retrait catalyseur', qte: 1, prixHT: 250, remise: 0
+      }));
+      etat.interventions.push(sch.nouvelleIntervention({
+        dossierId: d.id, operation: 'ecriture', etat: 'ok',
+        modifications: ['cata', 'lambda']
+      }));
+    });
+    const ctx = lit.prixDe(e, d.clientId);
+    const tous = calc.programmesDuDossier(e, lit.dossier(e, d.id), ctx);
+    const r = calc.programmesNonFactures(e, lit.dossier(e, d.id), ctx);
+    return {
+      parProgramme: tous.map(x => x.cle + '=' + x.facture).join(', '),
+      reclames: r.manquants.length, total: r.total
+    };
+  });
+  b.dit(!mainLevee.souci, 'un dossier libre a été trouvé', mainLevee.souci || '');
+  if (!mainLevee.souci) {
+    b.dit(mainLevee.reclames === 0,
+      'la ligne tapée à la main couvre les DEUX programmes de la prestation',
+      mainLevee.parProgramme + ' → ' + mainLevee.reclames + ' réclamé(s), '
+      + mainLevee.total + ' €');
+  }
+
+  b.groupe('L’éditeur de lignes ne peut plus se tromper de taux');
+  /* Le correctif d'abord posé chez les appelants laissait le piège ouvert dans
+     l'éditeur : un quatrième appelant aurait recopié le geste naturel et
+     réintroduit l'écart en silence. L'éditeur porte maintenant le taux du
+     document lui-même. */
+  const editeurTva = await page.evaluate(async () => {
+    const { totaux, contexte } = await import('/js/domain/calculs.js');
+    /* Le garage est passé en franchise, la facture a été émise à 20 %. */
+    const brut = contexte({ tauxTva: 0, tvaApplicable: false });
+    const f = {
+      lignes: [{ id: 'l', type: 'mo', qte: 1, prixHT: 1000, remise: 0 }],
+      remiseGlobale: 0, tauxTva: 20, tvaFranchise: false
+    };
+    return {
+      entete: totaux(f, brut).ttc,
+      /* Ce que l'éditeur fabrique maintenant, en portant le document. */
+      editeur: totaux({
+        lignes: f.lignes, remiseGlobale: f.remiseGlobale,
+        tauxTva: f.tauxTva, tvaFranchise: f.tvaFranchise
+      }, brut).ttc,
+      /* Et ce qu'il fabriquait avant : l'écart de 200 €. */
+      ancien: totaux({ lignes: f.lignes, remiseGlobale: f.remiseGlobale }, brut).ttc
+    };
+  });
+  b.dit(editeurTva.editeur === editeurTva.entete,
+    'le document de synthèse porte le taux figé',
+    'en-tête ' + editeurTva.entete + ' € / éditeur ' + editeurTva.editeur + ' €');
+  b.dit(editeurTva.ancien !== editeurTva.entete,
+    'et l’essai discrimine : sans lui, l’écart serait de '
+    + (editeurTva.entete - editeurTva.ancien) + ' €');
+
   b.groupe('Un travail mécanique n’éteint pas une alerte logicielle');
   /* « Nettoyage vanne EGR » est de la mécanique. Il faisait passer le retrait
      EGR logiciel pour facturé, et éteignait en silence l'alerte que tout ceci

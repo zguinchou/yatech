@@ -614,6 +614,37 @@ function figerLaTvaDe(etat, doc) {
   return doc;
 }
 
+/**
+ * Fige la TVA de TOUS les documents déjà partis, avec la valeur du jour.
+ *
+ * À appeler AVANT d'écrire un nouveau réglage de TVA : c'est le seul instant
+ * où l'ancienne valeur est encore en main, donc le seul où l'on fige la vraie.
+ * Changer le taux ne doit pas réécrire l'histoire — une facture émise,
+ * encaissée et saisie dans EBP a un TTC qui est sur un papier, chez un client.
+ *
+ * Un devis en brouillon et une facture préparée ne sont pas concernés : ils
+ * n'ont rien promis à personne et doivent suivre le nouveau réglage.
+ *
+ * @returns {number} combien de documents ont été figés
+ */
+export function figerLaTvaDesDocumentsPartis(etat) {
+  const r = etat.reglages || {};
+  const taux = r.tvaApplicable === false ? 0 : nombre(r.tauxTva, 20);
+  const franchise = r.tvaApplicable === false;
+  let combien = 0;
+
+  const figer = (doc) => {
+    if (doc.tauxTva !== null && doc.tauxTva !== undefined) return;
+    doc.tauxTva = taux;
+    doc.tvaFranchise = franchise;
+    combien++;
+  };
+
+  for (const f of etat.factures || []) if (f.statut !== 'attente') figer(f);
+  for (const d of etat.devis || []) if (d.statut !== 'brouillon') figer(d);
+  return combien;
+}
+
 export function emettreFacture(factureId) {
   return maj('Facture émise', (e) => {
     const f = lit.facture(e, factureId);

@@ -361,7 +361,7 @@ export function estDeclaree(presta, cle) {
  * le retrait EGR logiciel pour facturé et éteignait l'alerte en silence —
  * exactement le trou que tout ceci existe pour boucher.
  */
-function ligneFacture(ligne, cle, presta) {
+function ligneFacture(ligne, cles, presta) {
   if (!ligne || ligne.type === 'titre') return false;
   if (presta) {
     if (ligne.prestationId && ligne.prestationId === presta.id) return true;
@@ -371,10 +371,35 @@ function ligneFacture(ligne, cle, presta) {
      facture, et ce n'est pas ce programme. */
   if (ligne.prestationId) return false;
   if (ligne.type !== 'electro' && ligne.type !== 'forfait') return false;
-  const def = MODIFICATIONS_ELECTRO[cle];
-  if (!def) return false;
-  const noms = nomsDuProgramme(def, 3);
+  const noms = [];
+  for (const cle of cles) {
+    const def = MODIFICATIONS_ELECTRO[cle];
+    if (def) noms.push(...nomsDuProgramme(def, 3));
+  }
   return libelleDesigne(ligne.libelle, noms) || libelleDesigne(ligne.detail, noms);
+}
+
+/*
+ * EST-CE QUE CETTE PRESTATION EST DÉJÀ FACTURÉE ?
+ *
+ * La question se pose au niveau de la PRESTATION, pas du programme, et c'est
+ * tout sauf un détail. REP-08 facture le catalyseur et la sonde lambda d'un
+ * seul tenant. Une ligne « Retrait catalyseur » tapée à la main nomme le
+ * premier et pas le second : décidé programme par programme, le catalyseur
+ * passait pour facturé, la sonde restait réclamée — et le bouton posait une
+ * SECONDE ligne REP-08. Deux cent cinquante euros de travail facturés cinq
+ * cents, ce qui est exactement le reproche qu'on fait au défaut d'origine.
+ *
+ * Une prestation est donc facturée dès qu'une ligne lui correspond : par son
+ * identifiant, par son code, ou par le nom de N'IMPORTE LEQUEL des programmes
+ * qu'elle facture.
+ */
+function prestationFacturee(lignes, presta, clesDuDossier) {
+  if (!presta) return false;
+  /* Toutes ses clés, pas seulement celles programmées sur ce dossier : une
+     ligne qui nomme la sonde lambda facture bien REP-08. */
+  const cles = Array.from(new Set((presta.modifs || []).concat(clesDuDossier)));
+  return lignes.some(l => ligneFacture(l, cles, presta));
 }
 
 /**
@@ -434,7 +459,13 @@ export function programmesDuDossier(etat, dossier, ctx) {
       prestation: presta,
       declaree: estDeclaree(presta, cle),
       prix,
-      facture: lignes.some(l => ligneFacture(l, cle, presta))
+      /* Le drapeau se décide par PRESTATION quand on en connaît une : ses
+         programmes sont facturés ensemble ou pas du tout, puisqu'ils tiennent
+         sur une seule ligne. Sans prestation identifiée, on retombe sur le
+         seul nom du programme. */
+      facture: presta
+        ? prestationFacturee(lignes, presta, [cle])
+        : lignes.some(l => ligneFacture(l, [cle], null))
     };
   });
 }

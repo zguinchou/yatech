@@ -258,6 +258,7 @@ function panneauLignes(ecran, dv) {
        calculé au taux d'aujourd'hui sur un document figé en mars. Deux
        chiffres qui se contredisent sur le même écran, et c'est celui du bas
        qu'on lit au client au téléphone. */
+    doc: dv,
     ctx: contexteDe(dv, lit.prixDe(e, dv.clientId)),
     remise: dv.remiseGlobale,
     acompte: dv.acompte,

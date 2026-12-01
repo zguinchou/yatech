@@ -311,37 +311,6 @@ function enTeteDocument(e) {
    ARGENT
    ========================================================================== */
 
-/*
- * CE QUI EST PARTI NE SE RECALCULE PAS.
- *
- * Changer le taux de TVA, ou sortir de la franchise, ne doit pas réécrire
- * l'histoire : une facture émise, encaissée et saisie dans EBP a un TTC qui
- * est sur un papier, chez un client. Avant, toucher à ce réglage faisait
- * remonter toutes les factures payées de 20 %, les faisait ressortir en
- * impayées, et lançait des relances chez des gens qui avaient tout réglé.
- *
- * Les documents partis sont donc figés ICI, au moment du changement, avec la
- * valeur SORTANTE — celle qui était vraie quand ils sont partis. C'est exact,
- * pas approché : c'est le seul instant où l'ancienne valeur est encore en
- * main. Un devis en brouillon et une facture préparée ne sont pas concernés :
- * ils n'ont encore rien promis à personne, et ils doivent suivre le nouveau
- * réglage.
- */
-function figerLesDocumentsPartis(etat) {
-  const r = etat.reglages || {};
-  const taux = r.tvaApplicable === false ? 0 : nombre(r.tauxTva, 20);
-  const franchise = r.tvaApplicable === false;
-
-  const figer = (doc) => {
-    if (doc.tauxTva !== null && doc.tauxTva !== undefined) return;
-    doc.tauxTva = taux;
-    doc.tvaFranchise = franchise;
-  };
-
-  for (const f of etat.factures || []) if (f.statut !== 'attente') figer(f);
-  for (const d of etat.devis || []) if (d.statut !== 'brouillon') figer(d);
-}
-
 function sectionArgent(ctx, refaire) {
   const e = ctx.etat;
   const r = e.reglages;
@@ -364,7 +333,10 @@ function sectionArgent(ctx, refaire) {
         aide: 'Désactivez si vous êtes en franchise en base : les documents sortiront sans TVA, '
           + 'avec la mention légale à la place. Vos documents déjà partis gardent leur taux.',
         ecrire: (etat, v) => {
-          figerLesDocumentsPartis(etat);
+          /* Le geste appartient au domaine : un écran ne parcourt pas l’état.
+             Et il passe AVANT l’écriture, parce que c’est l’ancienne valeur
+             qu’il faut figer sur ce qui est déjà parti chez les clients. */
+          act.figerLaTvaDesDocumentsPartis(etat);
           etat.reglages.tvaApplicable = v;
         },
         apres: () => refaire()
@@ -372,7 +344,7 @@ function sectionArgent(ctx, refaire) {
       reglage(ctx, {
         cle: 'tauxTva', titre: 'Taux de TVA', type: 'nombre', unite: '%',
         ecrire: (etat, v) => {
-          figerLesDocumentsPartis(etat);
+          act.figerLaTvaDesDocumentsPartis(etat);
           etat.reglages.tauxTva = nombre(v, 20);
         },
         aide: r.tvaApplicable === false

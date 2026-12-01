@@ -55,7 +55,17 @@ export function editeurLignes(o) {
   }
 
   function majTotaux() {
-    const t = totaux({ lignes, remiseGlobale, acompte: opts.acompte, reglements: opts.reglements }, ctx);
+    const t = totaux({
+      lignes, remiseGlobale, acompte: opts.acompte, reglements: opts.reglements,
+      /* Le taux figé du document édité. Sans lui, l'éditeur fabrique un
+         document sans taux, `contexteDe` retombe sur les réglages du jour, et
+         le bloc des totaux affiche un autre TTC que l'en-tête de la fiche.
+         Le corriger chez les appelants ne suffisait pas : il y en a trois, et
+         le quatrième aurait recopié le geste naturel et réintroduit l'écart
+         en silence. On ferme le piège ici, une fois. */
+      tauxTva: opts.doc ? opts.doc.tauxTva : undefined,
+      tvaFranchise: opts.doc ? opts.doc.tvaFranchise : undefined
+    }, ctx);
     poser(pied, blocTotaux(t, {
       pied: lecture ? null : h('button.bt.bt--nu.bt--s', {
         type: 'button', style: { marginTop: 'var(--e-2)', alignSelf: 'flex-end' },
@@ -565,7 +575,17 @@ export function editeurLignes(o) {
       if (remise !== undefined) remiseGlobale = nombre(remise, 0);
       peindre();
     },
-    totaux: () => totaux({ lignes, remiseGlobale, acompte: opts.acompte, reglements: opts.reglements }, ctx),
+    totaux: () => totaux({
+      lignes, remiseGlobale, acompte: opts.acompte, reglements: opts.reglements,
+      /* Le taux figé du document édité. Sans lui, l'éditeur fabrique un
+         document sans taux, `contexteDe` retombe sur les réglages du jour, et
+         le bloc des totaux affiche un autre TTC que l'en-tête de la fiche.
+         Le corriger chez les appelants ne suffisait pas : il y en a trois, et
+         le quatrième aurait recopié le geste naturel et réintroduit l'écart
+         en silence. On ferme le piège ici, une fois. */
+      tauxTva: opts.doc ? opts.doc.tauxTva : undefined,
+      tvaFranchise: opts.doc ? opts.doc.tvaFranchise : undefined
+    }, ctx),
     ajouter,
     repeindre: peindre
   };
