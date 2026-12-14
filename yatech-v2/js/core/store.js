@@ -49,12 +49,37 @@ const PILE_MINI = 3;
 const SAISIE_PHOTO_MS = 2000;
 let dernierePhoto = 0;
 
+/*
+ * QUEL PAS SACRIFIER QUAND LA PILE DÉBORDE.
+ *
+ * Toujours le plus vieux, c'était laisser la frappe chasser les gestes : sur
+ * un garage chargé en photos, la pile tombe à trois pas, et six secondes de
+ * frappe dans une désignation (trois photos « Saisie ») suffisaient à
+ * expulser « Dossier supprimé ». Le menu ne proposait plus que « Saisie,
+ * Saisie, Saisie », et la suppression qu'on voulait rattraper était perdue.
+ *
+ * On retire donc d'abord une photo de frappe qui en suit une autre : ça ne
+ * fait que fusionner deux rafales voisines en un seul cran, rien n'est
+ * perdu. À défaut, une photo de frappe quelconque ; en dernier recours
+ * seulement, le plus vieux geste. Jamais le sommet : c'est le cran
+ * qu'« Annuler » va défaire.
+ */
+function retirerUnPas() {
+  for (let i = 1; i < pile.length - 1; i++) {
+    if (pile[i].quoi === 'Saisie' && pile[i - 1].quoi === 'Saisie') return pile.splice(i, 1)[0];
+  }
+  for (let i = 0; i < pile.length - 1; i++) {
+    if (pile[i].quoi === 'Saisie') return pile.splice(i, 1)[0];
+  }
+  return pile.shift();
+}
+
 function degraisserLaPile() {
-  if (pile.length > PILE_MAX) pile.shift();
+  if (pile.length > PILE_MAX) retirerUnPas();
   let poids = 0;
   for (const pas of pile) poids += pas.doc.length;
   while (pile.length > PILE_MINI && poids > PILE_OCTETS_MAX) {
-    poids -= pile.shift().doc.length;
+    poids -= retirerUnPas().doc.length;
   }
 }
 

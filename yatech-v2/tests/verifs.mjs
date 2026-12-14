@@ -821,6 +821,32 @@ groupe('Modifications et annulation', () => {
   verifie('l’état est remis comme avant', JSON.stringify(S.etat.clients), avant);
 });
 
+groupe('La frappe ne chasse pas un geste de la pile', () => {
+  /* Sur un garage chargé en photos, le budget ramène la pile à trois pas.
+     Chaque rafale de frappe (deux secondes) y pousse une photo « Saisie » :
+     huit secondes à taper une désignation chassaient « Dossier supprimé », et
+     la suppression qu'on voulait rattraper était perdue pour de bon. */
+  const vraiMaintenant = Date.now;
+  let t = vraiMaintenant();
+  Date.now = () => t;
+  try {
+    S.etat = neuf();
+    S.etat.reglages.essaiPhotos = 'x'.repeat(2500000);
+    maj('Dossier supprimé', (e) => { e.reglages.essaiSupprime = true; });
+    for (let i = 0; i < 40; i++) {
+      t += 200;
+      maj(null, (e) => { e.reglages.essaiFrappe = i; }, { journal: false });
+    }
+    const crans = [];
+    while (peutAnnuler() && !crans.includes('Dossier supprimé')) crans.push(annuler());
+    vrai('« Dossier supprimé » est toujours dans la pile', crans.includes('Dossier supprimé'));
+    verifie('et l’annuler fait revenir le dossier', S.etat.reglages.essaiSupprime, undefined);
+    verifie('la frappe est défaite par crans, pas perdue d’un bloc', crans[0], 'Saisie');
+  } finally {
+    Date.now = vraiMaintenant;
+  }
+});
+
 /* --- la grille, qui demande de l'asynchrone ------------------------------ */
 {
   const { e, pro, part, preparerGrille, emballer, deballer, compteGrille } = await grilleDeDemo();
