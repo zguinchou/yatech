@@ -1602,3 +1602,31 @@ table.grille tbody tr.factures-retard:hover { background: var(--danger-voile); }
   border-color: var(--accent);
   color: var(--accent-sur);
 }
+
+/* ==========================================================================
+   DEVIS EXPRESS
+   Un écran qu'on remplit au téléphone, le client au bout du fil : une seule
+   colonne, des cibles au pouce, et le total toujours lisible.
+   ========================================================================== */
+
+.dx { max-width: 760px; }
+.dx-titre { font-size: var(--t-s); color: var(--encre-2); margin: var(--e-2) 0 0; }
+.dx-choisies { margin-bottom: 0; }
+.dx-catalogue { display: flex; flex-wrap: wrap; gap: var(--e-2); }
+.dx-catalogue .filtre { white-space: normal; height: auto; min-height: 38px; padding: var(--e-1) var(--e-3); text-align: left; }
+.dx-bloc { gap: var(--e-3); }
+.dx-ligne { display: flex; align-items: flex-start; gap: var(--e-3); }
+.dx-ligne + .dx-ligne { padding-top: var(--e-2); border-top: 1px solid var(--trait-fin); }
+.dx-ligne__tete { flex-wrap: wrap; }
+.dx-ligne__tete .coupe { min-width: 0; max-width: 100%; }
+.dx-ligne__prix { white-space: nowrap; }
+.dx-ligne--choix .bt { flex: none; }
+.dx-actions { display: flex; flex-wrap: wrap; gap: var(--e-2); }
+.dx-actions:empty { display: none; }
+.dx-actions .bt { flex: 1 1 220px; min-height: 46px; }
+.reglages-sait { flex-wrap: wrap; gap: var(--e-5); margin-bottom: var(--e-3); }
+.reglages-sait b { font-size: var(--t-xl); }
+.reglages-recette { padding: var(--e-2) 0; border-top: 1px solid var(--trait-fin); }
+.dossier-habituelles__piece { padding: var(--e-2) 0; border-top: 1px solid var(--trait-fin); align-items: flex-start; }
+label.dossier-habituelles__piece { cursor: pointer; }
+.ligne__auto { margin-right: var(--e-2); vertical-align: middle; }

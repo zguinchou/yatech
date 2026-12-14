@@ -152,6 +152,7 @@ export const RACCOURCIS = {
   atelier:  { nom: 'Atelier',         icone: 'atelier',   vers: '/atelier' },
   parc:     { nom: 'Parc',            icone: 'parc',      vers: '/parc' },
   devis:    { nom: 'Devis',           icone: 'devis',     vers: '/devis' },
+  express:  { nom: 'Devis express',   icone: 'fusee',     vers: '/devis-express' },
   factures: { nom: 'Factures',        icone: 'facture',   vers: '/factures' },
   clients:  { nom: 'Clients',         icone: 'clients',   vers: '/clients' },
   stock:    { nom: 'Stock',           icone: 'stock',     vers: '/stock' },
@@ -159,7 +160,7 @@ export const RACCOURCIS = {
   tarifs:   { nom: 'Tarifs',          icone: 'euro',      vers: '/tarifs' }
 };
 
-export const RACCOURCIS_DEFAUT = ['dossier', 'appel', 'pensebete', 'planning'];
+export const RACCOURCIS_DEFAUT = ['dossier', 'express', 'appel', 'pensebete', 'planning'];
 
 /** Les raccourcis de cette personne, nettoyés de ce qui n'existe plus. */
 export function raccourcisDe(moi) {

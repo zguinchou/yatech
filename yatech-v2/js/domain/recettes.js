@@ -150,7 +150,15 @@ export function sorteDe(libelle) {
    ========================================================================== */
 
 const estPrestation = (l) => l && (l.type === 'mo' || l.type === 'forfait' || l.type === 'electro');
-const estPiece = (l) => l && l.type === 'piece';
+
+/* Ce que l'outil écrit quand il sait QUELLE pièce il faut mais pas LAQUELLE
+   pour ce moteur. Une telle ligne, laissée telle quelle jusqu'à la livraison,
+   n'apprend rien : la retenir, ce serait apprendre à l'outil sa propre
+   question, et la lui reposer comme une réponse au dossier suivant. */
+export const A_TROUVER = ' — référence à trouver pour ce moteur';
+const estUneQuestion = (l) => !net(l.ref) && String(l.libelle || '').includes(A_TROUVER);
+
+const estPiece = (l) => l && l.type === 'piece' && !estUneQuestion(l);
 
 /**
  * La clé d'une prestation sur une ligne.
@@ -227,16 +235,24 @@ export function apprendre(etat) {
     /* Chaque pièce est rattachée à une prestation : par `pour` si la ligne le
        dit, sinon à la prestation écrite juste au-dessus, sinon à la première. */
     const rattachees = new Map(prestations.map(p => [p.id, []]));
+    /* Une prestation rendue avec une question restée sans réponse (« huile
+       moteur — référence à trouver ») ne dit pas ce qui a été monté : on n'en
+       retient rien. Sinon l'outil apprendrait « une vidange sur ce moteur, ça
+       se fait sans huile », et le devis suivant partirait sans elle. */
+    const douteuses = new Set();
     let courante = null;
     for (const l of lignes) {
       if (estPrestation(l) && clePrestation(l)) { courante = l; continue; }
-      if (!estPiece(l) || !clePiece(l)) continue;
+      if (!l || l.type !== 'piece') continue;
       const cible = (l.pour && rattachees.has(l.pour)) ? l.pour
         : (courante ? courante.id : prestations[0].id);
+      if (estUneQuestion(l)) { douteuses.add(cible); continue; }
+      if (!clePiece(l)) continue;
       rattachees.get(cible).push(l);
     }
 
     for (const p of prestations) {
+      if (douteuses.has(p.id)) continue;
       const cleP = clePrestation(p);
       for (const sig of sigs) {
         const cle = sig.cle + '§' + cleP;
@@ -469,7 +485,7 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
       ligne: {
         type: 'piece',
         ref: generique ? '' : (piece ? (piece.ref || piece.refFabricant || o.ref) : o.ref),
-        libelle: generique ? o.libelle + ' — référence à trouver pour ce moteur'
+        libelle: generique ? o.libelle + A_TROUVER
           : (piece ? piece.libelle : o.libelle),
         qte, unite: piece ? (piece.unite || o.unite) : o.unite,
         prixHT: px.prix,
@@ -505,10 +521,13 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
 
 /**
  * Le devis entier pour un véhicule et une liste de prestations.
+ * @param {Map} [index] la mémoire déjà relue (voir apprendre)
  * @returns {object} { blocs:[proposer(...)], confiance, aCompleter, aRelire }
  */
-export function devisExpress(etat, vehicule, prestationIds, ctx) {
-  const memoire = apprendre(etat);
+export function devisExpress(etat, vehicule, prestationIds, ctx, index) {
+  /* L'écran relit la mémoire une fois et la repasse à chaque frappe : la
+     reconstruire à chaque lettre du code moteur relirait tout l'historique. */
+  const memoire = index || apprendre(etat);
   const blocs = (prestationIds || [])
     .map(id => proposer(etat, vehicule, id, ctx, memoire))
     .filter(Boolean);
@@ -524,6 +543,80 @@ export function devisExpress(etat, vehicule, prestationIds, ctx) {
   };
 }
 
+/**
+ * Dans un dossier, les prestations posées SANS leurs pièces, et ce que
+ * l'outil sait y mettre. Une vidange saisie à la main, sans huile ni filtre,
+ * c'est un devis à 79 € qui en vaut 150 : l'outil le voit et le propose.
+ *
+ * Une prestation a « ses pièces » si une ligne de pièce s'y rattache — par
+ * `pour`, ou parce qu'elle est écrite sous elle, avant la prestation
+ * suivante. La même règle que celle de l'apprentissage, pour que ce qui est
+ * proposé ici soit exactement ce qui serait appris là.
+ *
+ * @returns {object[]} [{ ligne, proposition }]
+ */
+export function piecesHabituelles(etat, dossier, ctx, index) {
+  if (!dossier || !Array.isArray(dossier.lignes)) return [];
+  const vehicule = (etat.vehicules || []).find(v => v.id === dossier.vehiculeId) || null;
+  if (!vehicule) return [];
+  const actives = (etat.prestations || []);
+  const parCode = new Map(actives.filter(p => p.code).map(p => [net(p.code), p.id]));
+  const cle = clePrestationDe(parCode);
+  const lignes = dossier.lignes;
+
+  const premiere = lignes.find(l => estPrestation(l) && cle(l)) || null;
+  const servies = new Set();
+  let courante = null;
+  for (const l of lignes) {
+    if (estPrestation(l) && cle(l)) { courante = l; continue; }
+    if (!l || l.type !== 'piece') continue;
+    const cible = l.pour || (courante || premiere || {}).id;
+    if (cible) servies.add(cible);
+  }
+
+  const memoire = index || apprendre(etat);
+  const c = ctx || contexte(etat.reglages || {});
+  const vues = new Set();
+  const sortie = [];
+  for (const l of lignes) {
+    if (!estPrestation(l) || servies.has(l.id)) continue;
+    const k = cle(l);
+    if (!k || vues.has(k)) continue;
+    vues.add(k);
+    const proposition = proposer(etat, vehicule, k.slice(2), c, memoire);
+    if (!proposition || !proposition.niveau) continue;
+    if (!proposition.pieces.length && !proposition.suggestions.length) continue;
+    sortie.push({ ligne: l, proposition });
+  }
+  return sortie;
+}
+
+/**
+ * Les prestations que ce garage fait le plus, pour les proposer d'un doigt.
+ * Comptées sur tous les dossiers, même en cours : ce qu'on chiffre souvent
+ * est ce qu'on rechiffrera demain. Le catalogue complète si l'historique
+ * est maigre, dans son ordre à lui.
+ */
+export function prestationsFrequentes(etat, combien) {
+  const n = Math.max(1, combien || 8);
+  const actives = (etat.prestations || []).filter(p => p.actif !== false && !p.archive);
+  const parCode = new Map(actives.filter(p => p.code).map(p => [net(p.code), p.id]));
+  const cle = clePrestationDe(parCode);
+  const compte = new Map();
+  for (const d of etat.dossiers || []) {
+    const vues = new Set();
+    for (const l of (Array.isArray(d.lignes) ? d.lignes : [])) {
+      const k = cle(l);
+      if (k) vues.add(k.slice(2));
+    }
+    for (const id of vues) compte.set(id, (compte.get(id) || 0) + 1);
+  }
+  const rang = new Map(actives.map((p, i) => [p.id, i]));
+  return actives.slice()
+    .sort((a, b) => ((compte.get(b.id) || 0) - (compte.get(a.id) || 0)) || (rang.get(a.id) - rang.get(b.id)))
+    .slice(0, n);
+}
+
 /* ==========================================================================
    CE QUE L'OUTIL SAIT DÉJÀ
    Pour qu'on voie, semaine après semaine, ce qu'il est capable de faire seul.
@@ -532,20 +625,42 @@ export function devisExpress(etat, vehicule, prestationIds, ctx) {
 export function ceQueJeSais(etat) {
   const memoire = apprendre(etat);
   const regl = reglageAuto(etat);
+  const prestations = new Map((etat.prestations || []).map(p => [p.id, p]));
   const moteurs = new Set();
-  let sures = 0, connues = 0;
+  const liste = [];
+  let sures = 0;
+  /* Une Clio K9K vidangée trois fois enseigne deux recettes : « K9K 608 » et
+     « Renault 1.5 dCi 90 ». Les montrer toutes deux, ce serait compter deux
+     moteurs là où il n'y en a qu'un. La motorisation ne s'affiche que si elle
+     sait quelque chose que le code ne dit pas déjà — des voitures sans code. */
+  const parCode = Array.from(memoire.values()).filter(r => r.niveau === 'code');
+  const redondante = (rec) => rec.niveau === 'moteur' && parCode.some(c =>
+    c.prestationCle === rec.prestationCle && Array.from(rec.fois).every(id => c.fois.has(id)));
   for (const rec of memoire.values()) {
     if (rec.niveau !== 'code' && rec.niveau !== 'moteur') continue;
-    connues++;
+    if (redondante(rec)) continue;
     moteurs.add(rec.signature);
-    if (rec.fois.size >= regl.seuil) sures++;
+    const sure = rec.fois.size >= regl.seuil;
+    if (sure) sures++;
+    const p = prestations.get(rec.prestationId);
+    liste.push({
+      prestation: p ? p.libelle : 'Prestation retirée du catalogue',
+      moteur: rec.nom, niveau: rec.niveau, fois: rec.fois.size, sure,
+      manque: sure ? 0 : regl.seuil - rec.fois.size
+    });
   }
+  /* Les plus proches d'être sûres d'abord, puis les plus pratiquées : c'est
+     ce qu'on a envie de savoir — qu'est-ce qu'il sait faire, qu'est-ce qui
+     vient bientôt. */
+  liste.sort((a, b) => (a.manque - b.manque) || (b.fois - a.fois)
+    || a.prestation.localeCompare(b.prestation, 'fr'));
   return {
     dossiers: dossiersQuiEnseignent(etat).length,
     moteurs: moteurs.size,
-    recettes: connues,
+    recettes: liste.length,
     sures,
-    seuil: regl.seuil
+    seuil: regl.seuil,
+    liste
   };
 }
 

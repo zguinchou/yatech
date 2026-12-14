@@ -388,6 +388,84 @@ groupe('La boucle se ferme : un devis express rendu enseigne le suivant', ({ vid
   verifie('à relire tant qu’elle n’a été faite qu’une fois', ensuite.confiance, 'probable');
 });
 
+groupe('Une question laissée sans réponse n’est pas une leçon', ({ vidange, golf, clio1, clio2 }) => {
+  faitLe(30, clio1, [lVidange(vidange), huile(), filtre()]);
+  /* La Golf : l'outil ne connaît pas son moteur, il pose des « référence à
+     trouver ». L'atelier rend la voiture sans les avoir complétées. */
+  const r = act.preparerDevisExpress({ vehiculeId: golf.id, prestationIds: [vidange.id] });
+  const questions = r.dossier.lignes.filter(l => l.type === 'piece');
+  vrai('le devis de la Golf pose bien des questions', questions.length
+    && questions.every(l => l.libelle.includes(R.A_TROUVER)));
+  lit.dossier(S.etat, r.dossier.id).etape = 'livre';
+  const ensuite = R.proposer(S.etat, golf, vidange.id, lit.prixDe(S.etat, golf.clientId));
+  faux('la question ne revient pas comme une pièce « connue » de ce moteur',
+    ensuite.pieces.some(p => p.ligne.libelle.includes(R.A_TROUVER) && p.confiance !== 'a_completer'));
+  verifie('la Golf reste « à compléter »', ensuite.confiance, 'a_completer');
+  /* Une seule question complétée : la vidange reste douteuse, on ne sait
+     toujours pas quelle huile a été mise. */
+  const d = lit.dossier(S.etat, r.dossier.id);
+  const q = d.lignes.find(l => l.type === 'piece' && /Filtre/.test(l.libelle));
+  q.ref = 'HU7008Z'; q.libelle = 'Filtre à huile Mann HU7008z';
+  verifie('à moitié complétée, elle n’enseigne pas encore',
+    R.proposer(S.etat, golf, vidange.id, lit.prixDe(S.etat, golf.clientId)).confiance, 'a_completer');
+  /* Toutes complétées : elle enseigne. */
+  const h = d.lignes.find(l => l.type === 'piece' && /Huile/.test(l.libelle));
+  h.ref = 'C3-5W30'; h.libelle = 'Huile Castrol Edge 5W30 LL';
+  const apres = R.proposer(S.etat, golf, vidange.id, lit.prixDe(S.etat, golf.clientId));
+  verifie('complétée, elle enseigne', apres.pieces.map(p => p.ligne.ref).sort(), ['C3-5W30', 'HU7008Z']);
+  void clio2;
+});
+
+groupe('Une prestation posée sans ses pièces : l’outil les propose', (m) => {
+  troisVidanges(m);
+  const { vidange, plaquettes, clio1 } = m;
+  /* Une vidange tapée à la main dans un dossier ordinaire, sans rien dessous. */
+  const d = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'atelier',
+    lignes: [lVidange(vidange), L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettes.id })] });
+  S.etat.dossiers.push(d);
+  const ctx = lit.prixDe(S.etat, d.clientId);
+  const liste = R.piecesHabituelles(S.etat, d, ctx);
+  verifie('la vidange est repérée, pas les plaquettes jamais apprises',
+    liste.map(x => x.ligne.libelle), ['Vidange']);
+  verifie('avec l’huile et le filtre', liste[0].proposition.pieces.map(p => p.ligne.ref).sort(), ['INEO-5W30', 'LS867B']);
+
+  const lv = d.lignes[0];
+  const cleAir = liste[0].proposition.suggestions[0].cle;
+  const r = act.ajouterPiecesHabituelles(d.id, lv.id, [cleAir]);
+  verifie('trois pièces ajoutées, filtre à air compris', r && r.ajoutees, 3);
+  const x = lit.dossier(S.etat, d.id);
+  verifie('posées sous la vidange, avant les plaquettes',
+    x.lignes.map(l => l.ref), ['MEC-01', 'INEO-5W30', 'LS867B', 'F026400374', 'MEC-04']);
+  vrai('chacune rattachée à la vidange', x.lignes.slice(1, 4).every(l => l.pour === lv.id));
+  verifie('et la vidange n’est plus proposée', R.piecesHabituelles(S.etat, x, ctx).length, 0);
+  verifie('un second geste n’ajoute rien', act.ajouterPiecesHabituelles(d.id, lv.id, []), null);
+  annuler();
+  verifie('un « Annuler » les retire', lit.dossier(S.etat, d.id).lignes.length, 2);
+});
+
+groupe('Des pièces déjà écrites sous la prestation suffisent', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  const d = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'atelier',
+    lignes: [lVidange(vidange), L({ type: 'piece', ref: 'AUTRE', libelle: 'Huile maison', qte: 5, unite: 'L', prixHT: 9 })] });
+  S.etat.dossiers.push(d);
+  verifie('rien n’est proposé : l’atelier a déjà choisi', R.piecesHabituelles(S.etat, d, lit.prixDe(S.etat, d.clientId)).length, 0);
+});
+
+groupe('Ce que l’outil sait, sans compter deux fois le même moteur', (m) => {
+  troisVidanges(m);
+  const s = R.ceQueJeSais(S.etat);
+  /* Trois vidanges K9K : la recette « K9K 608 » et la recette « Renault 1.5
+     dCi 90 » disent la même chose — une seule se montre. */
+  verifie('un moteur', s.moteurs, 1);
+  verifie('une recette, sûre', [s.recettes, s.sures], [1, 1]);
+  verifie('nommée par son code', s.liste.map(r => r.moteur), ['le moteur K9K 608']);
+  /* Une voiture sans code apporte une motorisation que le code ne couvre pas. */
+  faitLe(10, m.sansCode, [lVidange(m.vidange), huile(), filtre()]);
+  const t = R.ceQueJeSais(S.etat);
+  verifie('la motorisation sans code compte à part', t.recettes, 2);
+});
+
 /* ==========================================================================
    BILAN
    ========================================================================== */

@@ -17,7 +17,7 @@ import {
   nouvelleIntervention, nouveauCreneau, prochainNumero, ETAPES_OUVERTES, CLES_ETAPES,
   nouveauClient, nouveauVehicule, codeMoteurNet
 } from './schema.js';
-import { devisExpress, reglageAuto } from './recettes.js';
+import { devisExpress, reglageAuto, piecesHabituelles } from './recettes.js';
 import { totaux, contexte, figerLignes, prixPiece, prixPrestation } from './calculs.js';
 import * as lit from './selecteurs.js';
 
@@ -532,6 +532,13 @@ function devisDuDossier(e, d, champs) {
  */
 export function preparerDevisExpress(o) {
   const opts = o || {};
+  /* Ce qui manque se voit AVANT de rien écrire : sinon le client était créé,
+     puis le geste s'arrêtait faute de plaque — un client orphelin, et un
+     « Annuler » de plus dans la pile. */
+  const vehiculeConnu = opts.vehiculeId && lit.vehicule(S.etat, opts.vehiculeId);
+  const plaqueDonnee = opts.vehicule && plaqueNue(opts.vehicule.immat);
+  if (!vehiculeConnu && !plaqueDonnee) return null;
+  if (!(opts.prestationIds || []).some(id => lit.prestation(S.etat, id))) return null;
   return maj('Devis express préparé', (e) => {
     /* --- le client ---------------------------------------------------------- */
     let client = opts.clientId ? lit.client(e, opts.clientId) : null;
@@ -584,18 +591,7 @@ export function preparerDevisExpress(o) {
       const lp = nouvelleLigne(Object.assign({}, b.ligne, { auto: b.niveau ? b.confiance : 'a_completer' }));
       d.lignes.push(lp);
       const pieces = b.pieces.concat(b.suggestions.filter(x => avec.has(x.cle)));
-      for (const p of pieces) {
-        const l = nouvelleLigne(Object.assign({}, p.ligne, { pour: lp.id, auto: p.confiance }));
-        /* Le panier : ce qui n'est pas au stock et dont on connaît la
-           référence part en « à commander », chez le fournisseur habituel. On
-           ne commande rien — on prépare, la commande reste un geste. Une ligne
-           sans référence n'a rien à commander. */
-        if (!p.enStock && l.ref) {
-          l.commande = 'a_commander';
-          l.fournisseurId = p.fournisseurId || null;
-        }
-        d.lignes.push(l);
-      }
+      d.lignes.push(...lignesDesPieces(pieces, lp.id));
     }
     e.dossiers.push(d);
 
@@ -607,6 +603,62 @@ export function preparerDevisExpress(o) {
 
     return { dossier: d, devis: dv, plan, vehicule, client };
   });
+}
+
+/**
+ * Les lignes de pièces d'une proposition, rattachées à leur prestation.
+ *
+ * Le panier : ce qui n'est pas au stock et dont on connaît la référence part
+ * en « à commander », chez le fournisseur habituel. On ne commande rien — on
+ * prépare, la commande reste un geste. Une ligne sans référence n'a rien à
+ * commander.
+ */
+function lignesDesPieces(pieces, pour) {
+  return pieces.map(p => {
+    const l = nouvelleLigne(Object.assign({}, p.ligne, { pour, auto: p.confiance }));
+    if (!p.enStock && l.ref) {
+      l.commande = 'a_commander';
+      l.fournisseurId = p.fournisseurId || null;
+    }
+    return l;
+  });
+}
+
+/**
+ * Pose sous une prestation du dossier les pièces que l'outil y met
+ * d'habitude — et, parmi les « souvent ajoutées », celles qu'on a cochées.
+ * Recalculé ici, sur l'état qu'on modifie : entre l'affichage et le geste, un
+ * prix a pu changer, ou quelqu'un a déjà posé ces pièces dans un autre onglet.
+ *
+ * @returns {object|null} { ajoutees, panier }
+ */
+export function ajouterPiecesHabituelles(dossierId, ligneId, avec) {
+  /* Rien à poser, rien à annuler : un geste vide ne doit pas laisser dans
+     la pile un « Annuler » qui ne ferait rien — ou pire, qui défairait le
+     geste d'avant sans qu'on le voie. */
+  const d0 = lit.dossier(S.etat, dossierId);
+  if (!d0 || !piecesHabituelles(S.etat, d0, lit.prixDe(S.etat, d0.clientId))
+    .some(x => x.ligne.id === ligneId)) return null;
+  return maj('Pièces habituelles ajoutées', (e) => {
+    const d = lit.dossier(e, dossierId);
+    if (!d) return null;
+    const ctx = lit.prixDe(e, d.clientId);
+    const cible = piecesHabituelles(e, d, ctx).find(x => x.ligne.id === ligneId);
+    if (!cible) return null;
+    const p = cible.proposition;
+    const voulues = new Set(avec || []);
+    const lignes = lignesDesPieces(p.pieces.concat(p.suggestions.filter(x => voulues.has(x.cle))), ligneId);
+    if (!lignes.length) return null;
+
+    /* Sous la prestation, après ce qui la suit déjà jusqu'à la prochaine
+       prestation : la lecture du dossier reste celle d'un devis. */
+    const i = d.lignes.findIndex(l => l.id === ligneId);
+    let j = i + 1;
+    while (j < d.lignes.length && !['mo', 'forfait', 'electro', 'titre'].includes(d.lignes[j].type)) j++;
+    d.lignes.splice(j, 0, ...lignes);
+    d.maj = Date.now();
+    return { ajoutees: lignes.length, panier: lignes.filter(l => l.commande === 'a_commander').length };
+  }, { cible: { type: 'dossiers', id: dossierId } });
 }
 
 export function envoyerDevis(devisId) {

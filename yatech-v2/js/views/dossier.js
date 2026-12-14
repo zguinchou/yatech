@@ -31,6 +31,7 @@ import {
 } from '../domain/schema.js';
 import { programmesDuDossier, programmesNonFactures } from '../domain/calculateurs.js';
 import { editeurLignes } from '../ui/lignes.js';
+import { piecesHabituelles, CONFIANCES } from '../domain/recettes.js';
 import {
   champ, grilleChamps, pastilleEtape, pastilleNature, pastillePriorite,
   pastilleDevis, pastilleFacture, plaque, tete, lienTel, lienMail, menuEnvoi,
@@ -356,6 +357,7 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
   const zoneCommandes = h('div');
   const zoneCheck = h('div');
   const zoneElectro = h('div');
+  const zoneHabituelles = h('div');
   /* Le compte rendu de la dernière sortie de stock vit hors du panneau : il
      survit à son repeint, sinon on n'a pas le temps de lire ce qui a manqué. */
   const zoneMessage = h('div.pile-s');
@@ -385,6 +387,7 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
         nbLignes = lignes.length;
         refaireStock();
         refaireCommandes();
+        refaireHabituelles();
         marquerServies();
         refaireOnglets();
       }
@@ -571,9 +574,82 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
       refaireStock();
       editeur.repeindre();
       nbLignes = (d.lignes || []).length;
+      refaireHabituelles();
       marquerServies();
       refaireOnglets();
     }));
+  }
+
+  /* --- les pièces que l'outil met d'habitude ------------------------------
+     Une prestation posée sans ses pièces : l'outil dit ce qu'il y met
+     d'habitude sur CE moteur, et le pose d'un geste. Il propose, il n'impose
+     pas — rien n'entre dans le dossier sans le bouton. */
+  function refaireHabituelles() {
+    const liste = piecesHabituelles(e, d, lit.prixDe(e, d.clientId));
+    if (!liste.length) { poser(zoneHabituelles, []); return; }
+    poser(zoneHabituelles, h('div.panneau.dossier-habituelles', [
+      h('div.panneau__tete', [
+        icone('fusee', { taille: 16 }),
+        h('h2.grandit', 'Pièces habituelles')
+      ]),
+      h('div.panneau__corps.pile', liste.map(x => blocHabituel(x.ligne, x.proposition)))
+    ]));
+  }
+
+  function blocHabituel(ligne, p) {
+    const avec = new Set();
+    const bouton = h('button.bt.bt--fort.bt--s', { type: 'button' });
+    const libelleBouton = () => {
+      const n = p.pieces.length + avec.size;
+      poser(bouton, [icone('plus', { taille: 14 }), h('span', 'Ajouter ' + pluriel(n, 'pièce'))]);
+      bouton.disabled = n === 0;
+    };
+    bouton.addEventListener('click', () => {
+      const r = act.ajouterPiecesHabituelles(d.id, ligne.id, Array.from(avec));
+      if (!r) { message('Rien à ajouter : les pièces sont déjà là.'); refaireHabituelles(); return; }
+      message(pluriel(r.ajoutees, 'pièce ajoutée', 'pièces ajoutées')
+        + (r.panier ? ' · ' + r.panier + ' au panier' : ''), { ton: 'ok' });
+      editeur.repeindre();
+      nbLignes = (d.lignes || []).length;
+      refaireStock();
+      refaireCommandes();
+      refaireHabituelles();
+      marquerServies();
+      refaireOnglets();
+    });
+
+    const piece = (x, choix) => {
+      const c = CONFIANCES[x.confiance];
+      const coche = choix ? h('input', {
+        type: 'checkbox', 'aria-label': 'Ajouter aussi ' + x.ligne.libelle,
+        style: { accentColor: 'var(--accent)', flex: 'none' },
+        onchange: (ev) => { if (ev.target.checked) avec.add(x.cle); else avec.delete(x.cle); libelleBouton(); }
+      }) : null;
+      return h(choix ? 'label.rang.dossier-habituelles__piece' : 'div.rang.dossier-habituelles__piece', [
+        coche,
+        h('div.grandit', [
+          h('div.coupe', [h('span.gras', x.ligne.libelle), ' ',
+            c ? h('span.pastille.pastille--' + c.ton, { title: c.aide }, c.nom) : null]),
+          h('div.minus.faible', [x.ligne.ref, x.enStock ? 'au stock' : (x.ligne.ref ? 'à commander' : ''),
+            x.explication].filter(Boolean).join(' · '))
+        ]),
+        h('b.num', fmt.euros(nombre(x.ligne.qte, 1) * nombre(x.ligne.prixHT, 0)))
+      ]);
+    };
+
+    libelleBouton();
+    return h('div.pile-s', [
+      h('div.rang', [
+        h('div.grandit', [
+          h('div.gras', ligne.libelle),
+          h('div.minus.faible', p.explication)
+        ]),
+        bouton
+      ]),
+      ...p.pieces.map(x => piece(x, false)),
+      p.suggestions.length ? h('div.majuscule.minus.faible', 'Souvent ajouté') : null,
+      ...p.suggestions.map(x => piece(x, true))
+    ]);
   }
 
   /* --- ce qui a été écrit dans le boîtier --------------------------------- */
@@ -589,6 +665,7 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
       nbLignes = (d.lignes || []).length;
       refaireStock();
       refaireCommandes();
+      refaireHabituelles();
       marquerServies();
       refaireElectro();
       refaireOnglets();
@@ -599,9 +676,10 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
   refaireCommandes();
   refaireCheck();
   refaireElectro();
+  refaireHabituelles();
   requestAnimationFrame(marquerServies);
 
-  return h('div.pile', [editeur.noeud, zoneElectro, zoneCommandes, zoneStock, zoneCheck]);
+  return h('div.pile', [editeur.noeud, zoneHabituelles, zoneElectro, zoneCommandes, zoneStock, zoneCheck]);
 }
 
 /* ==========================================================================
