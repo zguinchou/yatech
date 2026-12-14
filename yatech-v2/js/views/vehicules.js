@@ -67,7 +67,7 @@ export function peindre(ctx) {
   const zoneListe = h('div');
   /* Trois mille véhicules peints en entier font cinquante mille nœuds dans
      la page. On en montre un paquet, et on dit ce qui reste. */
-  const plafond = plafonneur(200, 300);
+  const plafond = plafonneur(200, 300, { nom: 'véhicule', masculin: true });
 
   /* Le rang du dernier passage se calcule une fois par peinture : sans cette
      table, chaque ligne relirait tous les dossiers du garage. */

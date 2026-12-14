@@ -62,7 +62,7 @@ export function peindre(ctx) {
      directement sur ce qui manque, sans avoir à recliquer. */
   let filtre = String((ctx.query && ctx.query.filtre) || 'tout');
   let vue = 'liste';
-  const plafond = plafonneur(LIGNES_DUN_COUP, LIGNES_DE_PLUS);
+  const plafond = plafonneur(LIGNES_DUN_COUP, LIGNES_DE_PLUS, { nom: 'pièce' });
 
   /* L'inventaire vit le temps de la visite : les quantités comptées restent
      ici, en dehors de l'état, tant qu'on n'a pas validé. Repeindre la liste
@@ -136,8 +136,13 @@ export function peindre(ctx) {
       (cle) => { filtre = cle; refaireListe(); }));
 
     const trie = triees(base.filter(gardeDe(filtre, e)), requete);
-    /* L'inventaire compte tout : on ne lui cache aucune ligne. */
-    const montrees = enInventaire ? trie : plafond.montre(trie);
+    /* L'inventaire compte tout : on ne lui cache aucune ligne. La vue « Par
+       emplacement » non plus : c'est le plan des étagères, pas une liste. La
+       plafonner coupait la FIN du tri — justement les pièces non rangées,
+       que ce plan met en tête — tronquait le dernier rayon peint et faisait
+       disparaître les suivants. Elle est déjà compacte : un bouton par bac. */
+    const sansPlafond = enInventaire || vue === 'lieux';
+    const montrees = sansPlafond ? trie : plafond.montre(trie);
     const reste = trie.length - montrees.length;
 
     poser(zoneOutils, [
@@ -161,7 +166,7 @@ export function peindre(ctx) {
             ? vueEmplacements(e, montrees, cadre)
             : tableau(e, montrees, requete, { enInventaire, comptes }, cadre))
         : rienTrouve(e, requete, filtre, refaireListe),
-      enInventaire ? null : plafond.pied(trie.length, refaireListe)
+      sansPlafond ? null : plafond.pied(trie.length, refaireListe)
     ]);
   }
 

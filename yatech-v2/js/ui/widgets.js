@@ -12,7 +12,7 @@ import { menu, message } from '../core/ui.js';
 import * as fmt from '../core/fmt.js';
 import {
   nombre, plaqueJolie, plaqueNue, telJoli, telNu, initiales, attend, isoJour,
-  depuisIsoJour, minutesEnHeure, heureEnMinutes, score
+  depuisIsoJour, minutesEnHeure, heureEnMinutes, score, pluriel
 } from '../core/util.js';
 import { ETAPES, NATURES, PRIORITES, STATUTS_DEVIS, STATUTS_FACTURE } from '../domain/schema.js';
 import * as lit from '../domain/selecteurs.js';
@@ -622,11 +622,35 @@ export { vide } from '../core/ui.js';
 /**
  * @param {number} depart combien de lignes on peint d'emblée
  * @param {number} pas    de combien le bouton « en voir plus » avance
+ * @param {{ nom?: string, masculin?: boolean }} [o] ce que la liste compte
+ *   (« client », « pièce »…) : le pied le nomme et s'accorde avec lui. Un
+ *   texte unique au féminin écrivait « 410 de plus ne sont pas affichées »
+ *   sous les clients et les véhicules.
  */
-export function plafonneur(depart, pas) {
+export function plafonneur(depart, pas, o = {}) {
   const d = nombre(depart, 200) || 200;
   const p = nombre(pas, 300) || 300;
+  const nom = (o && o.nom) || '';
+  const accord = (o && o.masculin) ? '' : 'e';
   let plafond = d;
+
+  /* Le bouton du pied disparaît quand la liste est repeinte : le focus
+     retombait sur le corps de la page, et le Tab suivant remontait tout en
+     haut, au moment même où l'on demandait la suite. On le pose donc sur la
+     première ligne nouvellement peinte — sans faire défiler, on lisait là.
+     Faute de ligne (une liste qui n'est pas un tableau), sur le nouveau pied,
+     qui est au même endroit. */
+  function avancer(nouveau, ev, refaire) {
+    const piedAvant = ev && ev.currentTarget && ev.currentTarget.closest('.panneau__pied');
+    const zone = piedAvant && piedAvant.parentNode;
+    const deja = plafond;
+    plafond = nouveau;
+    if (refaire) refaire();
+    if (!zone || !zone.isConnected) return;
+    const cible = zone.querySelectorAll('tbody tr')[deja]
+      || zone.querySelector('.panneau__pied button');
+    if (cible) cible.focus({ preventScroll: true });
+  }
 
   return {
     /* À remettre à chaque recherche : on cherche pour réduire une liste, pas
@@ -638,20 +662,22 @@ export function plafonneur(depart, pas) {
     },
     /** Le pied de liste, ou null s'il n'y a rien de caché. */
     pied(total, refaire) {
-      const reste = nombre(total, 0) - plafond;
+      const tout = nombre(total, 0);
+      const reste = tout - plafond;
       if (reste <= 0) return null;
       return h('div.panneau__pied.pile-s.centre', [
-        h('div.petit.faible', reste + (reste > 1 ? ' de plus ne sont pas affichées' : ' de plus n’est pas affichée')
+        h('div.petit.faible', (nom ? pluriel(reste, nom) : String(reste))
+          + (reste > 1 ? ' de plus ne sont pas affiché' + accord + 's' : ' de plus n’est pas affiché' + accord)
           + ' — affinez la recherche, ou :'),
         h('div.rang.centre.enroule', [
           h('button.bt.bt--contour.bt--s', {
             type: 'button',
-            onclick: () => { plafond += p; if (refaire) refaire(); }
+            onclick: (ev) => avancer(plafond + p, ev, refaire)
           }, 'En voir ' + Math.min(reste, p) + ' de plus'),
           h('button.bt.bt--nu.bt--s', {
             type: 'button',
-            onclick: () => { plafond = nombre(total, 0); if (refaire) refaire(); }
-          }, 'Tout afficher (' + nombre(total, 0) + ')')
+            onclick: (ev) => avancer(tout, ev, refaire)
+          }, 'Tout afficher (' + tout + ')')
         ])
       ]);
     }
