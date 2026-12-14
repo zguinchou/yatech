@@ -129,6 +129,15 @@ try {
   b.dit(tempsQuiVoyagent.length === 0,
     'aucun temps ne part dans le lien quand le réglage est éteint',
     tempsQuiVoyagent.length + ' temps encore présents');
+  /* Mais une prestation au temps vaut temps × taux, et le taux est sur sa
+     page : la durée se déduit d'une division. Le réglage ne doit pas
+     promettre plus qu'il ne tient — l'aide le dit, et compte celles-là. */
+  const aideTemps = (await page.locator('#app .reglage, #app .ligne, #app div')
+    .filter({ hasText: 'Afficher le temps de main-d’œuvre' }).last().innerText()).replace(/\s+/g, ' ');
+  b.dit(/s’en déduit/.test(aideTemps) && /prix confrère/.test(aideTemps),
+    'l’aide dit que la durée reste déductible du prix', aideTemps.slice(0, 260));
+  b.dit(/\d+ prestations montrées sont dans ce cas/.test(aideTemps),
+    'et combien de prestations le sont', (aideTemps.match(/\d+ prestations? montrées? \S+ dans ce cas/) || ['aucun décompte'])[0]);
   await reglerPro({ temps: true });
 
   /* --- 5. le délai et le mot d'accueil atteignent sa page -------------- */

@@ -882,6 +882,29 @@ groupe('Modifications et annulation', () => {
     }
   }
 
+  /* « Afficher le temps » éteint : le nombre d'heures ne part plus, mais une
+     prestation au temps vaut temps × taux, et le taux voyage. Le décompte que
+     l'écran du réglage annonce doit être exactement le nombre de durées qu'une
+     division rend — ni plus (fausse alerte), ni moins (fausse promesse). */
+  {
+    const { prestationsAuTemps } = await import('../js/domain/grille.js');
+    const cache = Object.assign({}, e, { reglages: Object.assign({}, e.reglages,
+      { espacePro: Object.assign({}, e.reglages.espacePro, { temps: false }) }) });
+    const g = preparerGrille(cache, pro);
+    const parCode = new Map(e.prestations.map(p => [p.code, p]));
+    let deduites = 0;
+    for (const [, lignes] of g.f) {
+      for (const [code, , prix, temps] of lignes) {
+        const p = parCode.get(code);
+        const devine = prix / (g.th * (1 - g.rem / 100));
+        if (temps === 0 && p && Number(p.temps) > 0 && Math.abs(devine - p.temps) < 0.005) deduites++;
+      }
+    }
+    vrai('(la démo a des prestations dont la durée se déduit du prix)', deduites > 0);
+    verifie('le décompte du réglage est le nombre de durées qu’une division rend',
+      prestationsAuTemps(cache), deduites);
+  }
+
   /* Une grille voyage dans une ADRESSE, pas dans un SMS. Un navigateur qui ne
      sait pas compresser (charge « p ») dépassait seize mille caractères vers
      deux cents prestations, et la page du confrère disait « coupé en chemin »

@@ -18,7 +18,7 @@ import { S, maj, instantane, remplacer, ecrireMaintenant } from '../core/store.j
 import * as base from '../core/db.js';
 import { telecharger, nomDate, choisirFichier, lireTexte, copier } from '../core/fichiers.js';
 import * as fmt from '../core/fmt.js';
-import { nombre, minutesEnHeure, heureEnMinutes, ecartJours, compareTexte, JOUR } from '../core/util.js';
+import { nombre, minutesEnHeure, heureEnMinutes, ecartJours, compareTexte, JOUR, pluriel } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import {
@@ -27,6 +27,7 @@ import {
   FAMILLES_ALERTE } from '../domain/schema.js';
 import { enTete, champ, tete, menuEnvoi } from '../ui/widgets.js';
 import { appliquerApparence, MENU } from '../coque.js';
+import { prestationsAuTemps } from '../domain/grille.js';
 import { verrou } from '../core/crypto.js';
 import * as veille from '../core/veille.js';
 
@@ -1112,6 +1113,7 @@ function sectionConfreres(ctx, refaire) {
   const famillesCatalogue = Array.from(new Set((e.prestations || [])
     .filter(p => p.actif).map(p => p.famille || 'Divers'))).sort(compareTexte);
   const choisies = Array.isArray(reg.familles) ? reg.familles.slice() : [];
+  const auTemps = prestationsAuTemps(e);
 
   const poserPro = (champs) => {
     maj('Réglage de l’espace confrère', (etat) => {
@@ -1229,7 +1231,15 @@ function sectionConfreres(ctx, refaire) {
         ecrire: (etat, v) => {
           etat.reglages.espacePro = Object.assign({}, etat.reglages.espacePro, { temps: v });
         },
-        aide: 'Le nombre d’heures à côté de chaque prestation.'
+        /* Éteint, le nombre d'heures ne part plus — mais une prestation sans
+           prix fixé vaut temps × taux, et le taux est sur sa page : la durée
+           se déduit d'une division. L'aide le disait masqué ; elle dit
+           maintenant ce qui le masque vraiment, et combien restent exposées. */
+        aide: 'Le nombre d’heures à côté de chaque prestation. Éteint, il n’est plus '
+          + 'écrit, mais une prestation facturée au temps garde un prix égal à heures × '
+          + 'taux : sa durée s’en déduit. Fixez-lui un prix confrère pour la masquer vraiment.'
+          + (auTemps ? ' ' + pluriel(auTemps, 'prestation montrée est', 'prestations montrées sont')
+            + ' dans ce cas.' : '')
       }),
 
       ligne('Délai annoncé',

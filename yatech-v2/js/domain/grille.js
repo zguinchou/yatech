@@ -76,11 +76,17 @@ export function preparerGrille(e, client) {
          sur le même flottant. On appelle donc `ligneChiffree`, comme le dossier,
          avec la remise que `ajouterPrestation` posera sur la ligne. */
       ligneChiffree({ qte: 1, prixHT: prixPrestation(p, ctx), remise: ctx.remiseClient }, ctx).ht,
-      /* Le réglage « Afficher le temps de main-d'œuvre » est une promesse de
-         discrétion, pas un cache d'écran : le lien est lisible par qui le
-         tient. Éteint, le temps ne part donc pas du tout — sinon un `atob`
-         sur l'adresse rendrait la liste complète des heures facturées, à des
-         confrères qui sont aussi des concurrents. */
+      /* Le réglage « Afficher le temps de main-d'œuvre » n'est pas un cache
+         d'écran : le lien est lisible par qui le tient. Éteint, le temps ne
+         part donc pas — sinon un `atob` sur l'adresse rendrait la liste des
+         heures facturées, à des confrères qui sont aussi des concurrents.
+
+         Ce n'est PAS une discrétion complète, et il ne faut pas le promettre :
+         une prestation sans prix fixé vaut temps × taux, et le confrère connaît
+         le taux (il est sur sa page, et sur chaque facture qu'il reçoit). Une
+         division lui rend la durée. Seul un prix confrère fixé la cache
+         vraiment ; `prestationsAuTemps` compte celles qui n'en ont pas, et
+         l'écran du réglage le dit. */
       reg.temps === false ? 0 : nombre(p.temps, 0),
       /* Modèle 2 : le confrère doit savoir ce qui n'est pas homologué route
          AVANT de le demander — c'est lui qui rendra la voiture à son client. */
@@ -148,6 +154,21 @@ export async function chargeGrille(e, client) {
 export async function lienGrille(e, client) {
   const charge = await chargeGrille(e, client);
   return charge ? location.origin + location.pathname + '#/grille/' + charge : null;
+}
+
+/**
+ * Combien de prestations de la grille ont un prix confrère calculé au temps
+ * (ni prix confrère ni prix public fixé, comme dans `prixPrestation`) : leur
+ * durée se déduit du prix et du taux, que le temps soit affiché ou non.
+ */
+export function prestationsAuTemps(e) {
+  const reg = ((e && e.reglages) || {}).espacePro || {};
+  const montrees = Array.isArray(reg.familles) && reg.familles.length
+    ? new Set(reg.familles) : null;
+  return ((e && e.prestations) || []).filter(p => p.actif
+    && (!montrees || montrees.has(p.famille || 'Divers'))
+    && !(nombre(p.prixPro) > 0) && !(nombre(p.prixHT) > 0)
+    && nombre(p.temps) > 0).length;
 }
 
 /** Le nombre de prestations d'une grille, sans la parcourir à la main. */
