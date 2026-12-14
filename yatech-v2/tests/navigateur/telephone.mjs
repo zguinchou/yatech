@@ -14,7 +14,7 @@
    vraiment — sur une souris, elles ne s'appliquent pas et l'essai mentirait.
    ========================================================================== */
 
-import { ouvrir, semer, aller, pret, bilan } from './base.mjs';
+import { ouvrir, semer, aller, pret, bilan, etat } from './base.mjs';
 
 const b = bilan('Téléphone');
 
@@ -221,6 +221,34 @@ try {
   } else {
     b.dit(false, 'un champ de recherche existe sur la liste des clients');
   }
+
+  /* Les planchers ci-dessus sont des MINIMUMS : une règle tactile qui
+     ramenait tout bouton à 44 px rapetissait les formats faits pour le gant
+     (« pouce », 52) et le pied des fenêtres sur téléphone (46), sans
+     qu'aucun plancher ne le voie. */
+  b.groupe('Les grandes cibles ne rapetissent pas au doigt');
+  const piece = ((await etat(page)).pieces || []).find(x => !x.photo && !x.archive);
+  if (piece) {
+    await aller(sousLaMain, '/stock/' + piece.id);
+    const pouce = await page.evaluate(() => {
+      const bt = Array.from(document.querySelectorAll('#app button.bt--pouce'))
+        .find(x => /photo/i.test(x.textContent));
+      return bt ? Math.round(bt.getBoundingClientRect().height) : 0;
+    });
+    b.dit(pouce >= 52, '« Prendre une photo » garde son format pouce', pouce + 'px');
+  } else {
+    b.dit(false, 'une pièce sans photo existe dans le jeu de démonstration');
+  }
+  await aller(sousLaMain, '/stock');
+  await page.locator('#app button', { hasText: 'Nouvelle pièce' }).first().click();
+  await page.waitForTimeout(400);
+  const piedModale = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.modale__pied .bt'))
+      .map(x => Math.round(x.getBoundingClientRect().height)));
+  b.dit(piedModale.length > 0 && piedModale.every(x => x >= 46),
+    'les boutons du pied de fenêtre gardent leurs 46 px', piedModale.join(', ') + 'px');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
 
   b.groupe('Rien ne s’est cassé en chemin');
   b.dit(fautes.length === 0, 'aucune erreur sur les dix écrans au téléphone',
