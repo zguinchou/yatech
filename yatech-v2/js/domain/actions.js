@@ -14,8 +14,10 @@ import { S, maj, noter } from '../core/store.js';
 import { id, nombre, cts, plusJours, plaqueNue, plaqueJolie, JOUR } from '../core/util.js';
 import {
   nouveauDossier, nouveauDevis, nouvelleFacture, nouveauMouvement, nouvelleLigne,
-  nouvelleIntervention, nouveauCreneau, prochainNumero, ETAPES_OUVERTES, CLES_ETAPES
+  nouvelleIntervention, nouveauCreneau, prochainNumero, ETAPES_OUVERTES, CLES_ETAPES,
+  nouveauClient, nouveauVehicule, codeMoteurNet
 } from './schema.js';
+import { devisExpress, reglageAuto } from './recettes.js';
 import { totaux, contexte, figerLignes, prixPiece, prixPrestation } from './calculs.js';
 import * as lit from './selecteurs.js';
 
@@ -476,27 +478,135 @@ export function creerDevis(dossierId, champs) {
   return maj('Devis créé', (e) => {
     const d = lit.dossier(e, dossierId);
     if (!d) return null;
-    const r = e.reglages;
-    const anciens = (e.devis || []).filter(x => x.dossierId === dossierId);
-
-    const dv = nouveauDevis(Object.assign({
-      numero: prochainNumero(e, 'devis'),
-      dossierId: d.id,
-      clientId: d.clientId,
-      vehiculeId: d.vehiculeId,
-      version: anciens.length + 1,
-      lignes: figerLignes(d.lignes),
-      remiseGlobale: d.remiseGlobale,
-      objet: d.titre || '',
-      valableJusquau: plusJours(Date.now(), nombre(r.validiteDevis, 30))
-    }, champs));
-
-    e.devis.push(dv);
-    if (!Array.isArray(d.devisIds)) d.devisIds = [];
-    d.devisIds.push(dv.id);
-    d.maj = Date.now();
-    return dv;
+    return devisDuDossier(e, d, champs);
   }, { cible: { type: 'dossiers', id: dossierId } });
+}
+
+/* Le devis d'un dossier, fabriqué dans l'état qu'on a en main. Partagé par
+   « Créer le devis » et par le devis express : écrit une fois, juste partout. */
+function devisDuDossier(e, d, champs) {
+  const r = e.reglages;
+  const anciens = (e.devis || []).filter(x => x.dossierId === d.id);
+
+  const dv = nouveauDevis(Object.assign({
+    numero: prochainNumero(e, 'devis'),
+    dossierId: d.id,
+    clientId: d.clientId,
+    vehiculeId: d.vehiculeId,
+    version: anciens.length + 1,
+    lignes: figerLignes(d.lignes),
+    remiseGlobale: d.remiseGlobale,
+    objet: d.titre || '',
+    valableJusquau: plusJours(Date.now(), nombre(r.validiteDevis, 30))
+  }, champs));
+
+  e.devis.push(dv);
+  if (!Array.isArray(d.devisIds)) d.devisIds = [];
+  d.devisIds.push(dv.id);
+  d.maj = Date.now();
+  return dv;
+}
+
+/* ==========================================================================
+   LE DEVIS EXPRESS
+   Une plaque, une prestation, et le devis est là — avec ses pièces, leurs
+   prix, et ce qui manque au stock déjà mis au panier. Voir domain/recettes.js
+   pour la façon dont l'outil sait quoi mettre.
+   ========================================================================== */
+
+/**
+ * Prépare un devis d'un seul geste : le client et le véhicule s'il le faut,
+ * le dossier, ses lignes, le panier — et le devis lui-même quand c'est permis.
+ * Un seul geste, donc un seul « Annuler ».
+ *
+ * @param {object} o {
+ *   vehiculeId | vehicule (champs d'un véhicule à créer),
+ *   clientId | client (champs d'un client à créer),
+ *   codeMoteur        à retenir sur le véhicule s'il ne le portait pas,
+ *   prestationIds     ce qu'on chiffre,
+ *   avec              clés des pièces « souvent ajoutées » qu'on prend aussi,
+ *   demande           ce que le client a dit,
+ *   creerLeDevis      vrai, faux, ou absent : alors le réglage décide
+ * }
+ * @returns {object|null} { dossier, devis, plan, vehicule, client }
+ */
+export function preparerDevisExpress(o) {
+  const opts = o || {};
+  return maj('Devis express préparé', (e) => {
+    /* --- le client ---------------------------------------------------------- */
+    let client = opts.clientId ? lit.client(e, opts.clientId) : null;
+    let vehicule = opts.vehiculeId ? lit.vehicule(e, opts.vehiculeId) : null;
+    if (!client && vehicule && vehicule.clientId) client = lit.client(e, vehicule.clientId);
+    if (!client && opts.client && (opts.client.nom || opts.client.societe || opts.client.tel)) {
+      client = nouveauClient(opts.client);
+      e.clients.push(client);
+    }
+
+    /* --- le véhicule -------------------------------------------------------- */
+    if (!vehicule && opts.vehicule && plaqueNue(opts.vehicule.immat)) {
+      vehicule = nouveauVehicule(Object.assign({}, opts.vehicule, { clientId: client ? client.id : null }));
+      e.vehicules.push(vehicule);
+    }
+    if (!vehicule) return null;
+    if (client && !vehicule.clientId) vehicule.clientId = client.id;
+    /* Le code moteur, une fois tapé, est retenu : c'est ce qui fera que la
+       prochaine fois, l'outil n'aura plus besoin qu'on le lui dise. */
+    const code = codeMoteurNet(opts.codeMoteur);
+    if (code && code !== vehicule.codeMoteur) { vehicule.codeMoteur = code; vehicule.maj = Date.now(); }
+
+    /* --- le plan ------------------------------------------------------------
+       Recalculé ICI, dans l'état qu'on modifie, plutôt que repris de l'écran :
+       entre l'aperçu et le geste, un autre onglet a pu changer un prix. */
+    const ids = (opts.prestationIds || []).filter(id => lit.prestation(e, id));
+    if (!ids.length) return null;
+    const ctx = lit.prixDe(e, client ? client.id : vehicule.clientId);
+    const plan = devisExpress(e, vehicule, ids, ctx);
+    const avec = new Set(opts.avec || []);
+
+    /* --- le dossier --------------------------------------------------------- */
+    const types = plan.blocs.map(b => b.ligne.type);
+    const nature = types.every(t => t === 'electro') ? 'electro'
+      : (types.some(t => t === 'electro') ? 'mixte' : 'meca');
+    const d = nouveauDossier({
+      numero: prochainNumero(e, 'dossier'),
+      clientId: client ? client.id : vehicule.clientId,
+      vehiculeId: vehicule.id,
+      titre: plan.blocs.map(b => b.prestation.libelle).join(' + ').slice(0, 120),
+      nature,
+      /* Le véhicule n'est pas forcément au garage : c'est une demande de prix.
+         L'étape le dit, et il n'occupe aucune place du parc. */
+      etape: 'devis',
+      demande: String(opts.demande || '').slice(0, 2000),
+      entree: Date.now()
+    });
+
+    for (const b of plan.blocs) {
+      const lp = nouvelleLigne(Object.assign({}, b.ligne, { auto: b.niveau ? b.confiance : 'a_completer' }));
+      d.lignes.push(lp);
+      const pieces = b.pieces.concat(b.suggestions.filter(x => avec.has(x.cle)));
+      for (const p of pieces) {
+        const l = nouvelleLigne(Object.assign({}, p.ligne, { pour: lp.id, auto: p.confiance }));
+        /* Le panier : ce qui n'est pas au stock et dont on connaît la
+           référence part en « à commander », chez le fournisseur habituel. On
+           ne commande rien — on prépare, la commande reste un geste. Une ligne
+           sans référence n'a rien à commander. */
+        if (!p.enStock && l.ref) {
+          l.commande = 'a_commander';
+          l.fournisseurId = p.fournisseurId || null;
+        }
+        d.lignes.push(l);
+      }
+    }
+    e.dossiers.push(d);
+
+    /* --- le devis, quand c'est permis -------------------------------------- */
+    const regl = reglageAuto(e);
+    const creer = opts.creerLeDevis === true
+      || (opts.creerLeDevis === undefined && regl.niveau === 'seul_si_sur' && plan.confiance === 'sur');
+    const dv = creer ? devisDuDossier(e, d, {}) : null;
+
+    return { dossier: d, devis: dv, plan, vehicule, client };
+  });
 }
 
 export function envoyerDevis(devisId) {
@@ -548,6 +658,27 @@ export function refuserDevis(devisId, motif) {
     dv.repondeLe = Date.now();
     if (motif) dv.motDuJour = motif;
     dv.maj = Date.now();
+
+    /* Le devis express remplit le panier dès qu'il prépare un devis. Un devis
+       refusé ne doit pas y laisser ses pièces : quelqu'un finirait par les
+       commander en passant la commande du lundi. On retire ce qui n'est
+       qu'« à commander » — ce qui est déjà commandé reste, c'est un vrai
+       achat — et on le dit dans le dossier. */
+    const d = lit.dossier(e, dv.dossierId);
+    if (d) {
+      let retirees = 0;
+      for (const l of d.lignes || []) {
+        if (l.commande !== 'a_commander') continue;
+        l.commande = null; l.fournisseurId = null;
+        retirees++;
+      }
+      if (retirees) {
+        if (!Array.isArray(d.notes)) d.notes = [];
+        d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(),
+          texte: retirees + (retirees > 1 ? ' pièces retirées du panier' : ' pièce retirée du panier')
+            + ' : devis refusé.' });
+      }
+    }
     return dv;
   }, { cible: { type: 'devis', id: devisId } });
 }

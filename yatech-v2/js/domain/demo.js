@@ -246,25 +246,25 @@ export function jeuDemo() {
   };
 
   const v1 = veh({ clientId: c1.id, immat: 'EJ456QT', marque: 'Peugeot', modele: '308',
-    motorisation: '1.6 BlueHDi 120', energie: 'diesel', boite: 'manuelle', annee: 2017,
+    motorisation: '1.6 BlueHDi 120', codeMoteur: 'DV6FC', energie: 'diesel', boite: 'manuelle', annee: 2017,
     dateMec: new Date(2017, 4, 12).getTime(), km: 168400, kmReleveLe: ilYa(3), couleur: 'Gris Artense',
     vin: 'VF3LBBHZHHS123456', ecu: { marque: 'Bosch', type: 'EDC17C60', hw: '0281031234', sw: '1037551234', protocole: 'obd' } });
   const v2 = veh({ clientId: c2.id, immat: 'FT789AB', marque: 'Renault', modele: 'Clio IV',
-    motorisation: '1.5 dCi 90', energie: 'diesel', annee: 2015, km: 212300, kmReleveLe: ilYa(10),
+    motorisation: '1.5 dCi 90', codeMoteur: 'K9K 608', energie: 'diesel', annee: 2015, km: 212300, kmReleveLe: ilYa(10),
     ecu: { marque: 'Continental', type: 'SID807EVO', protocole: 'obd' } });
   const v3 = veh({ clientId: c5.id, immat: 'AB123CD', marque: 'Volkswagen', modele: 'Golf VII',
-    motorisation: '2.0 TDI 150', energie: 'diesel', annee: 2016, km: 143900,
+    motorisation: '2.0 TDI 150', codeMoteur: 'CRBC', energie: 'diesel', annee: 2016, km: 143900,
     ecu: { marque: 'Bosch', type: 'EDC17C64', hw: '0281019112', sw: '1037543210',
       protocole: 'bench' } });
   const v4 = veh({ clientId: c6.id, immat: 'DR951KL', marque: 'Citroën', modele: 'C3',
-    motorisation: '1.2 PureTech 82', energie: 'essence', annee: 2018, km: 74200 });
+    motorisation: '1.2 PureTech 82', codeMoteur: 'EB2F', energie: 'essence', annee: 2018, km: 74200 });
   const v5 = veh({ clientId: c8.id, immat: 'GH246MN', marque: 'BMW', modele: 'Série 3 (F30)',
     motorisation: '320d 184', energie: 'diesel', annee: 2014, km: 236800,
     ecu: { marque: 'Bosch', type: 'EDC17C50', protocole: 'bench' } });
   const v6 = veh({ clientId: c10.id, immat: 'BX357PQ', marque: 'Dacia', modele: 'Sandero',
-    motorisation: '1.0 SCe 75', energie: 'essence', annee: 2019, km: 51200 });
+    motorisation: '1.0 SCe 75', codeMoteur: 'B4D', energie: 'essence', annee: 2019, km: 51200 });
   const v7 = veh({ clientId: c9.id, immat: 'CV852RS', marque: 'Audi', modele: 'A4 (B8)',
-    motorisation: '2.0 TDI 143', energie: 'diesel', annee: 2012, km: 289000,
+    motorisation: '2.0 TDI 143', codeMoteur: 'CAGA', energie: 'diesel', annee: 2012, km: 289000,
     ecu: { marque: 'Bosch', type: 'EDC17CP14', protocole: 'boot' } });
   /* Deux véhicules confiés par des confrères : ils appartiennent au garage
      demandeur le temps de l'intervention. */
@@ -276,7 +276,7 @@ export function jeuDemo() {
     motorisation: '1.5 TDCi 120', energie: 'diesel', annee: 2017, km: 132400,
     notes: 'Confié par AutoPlus pour reprogrammation.' });
   const v10 = veh({ clientId: c7.id, immat: 'DK963VW', marque: 'Renault', modele: 'Master',
-    motorisation: '2.3 dCi 145', energie: 'diesel', annee: 2018, km: 198700,
+    motorisation: '2.3 dCi 145', codeMoteur: 'M9T', energie: 'diesel', annee: 2018, km: 198700,
     notes: 'Utilitaire n°4 de la flotte.' });
 
   /* --- pièces en stock ----------------------------------------------------- */
@@ -747,6 +747,74 @@ export function jeuDemo() {
   mvt('FIL-G-001', 'sortie', 2, 'Révisions du jour', ilYa(6));
   mvt('ELE-B-001', 'entree', 3, 'Livraison Doyen', ilYa(11));
   mvt('CON-N-001', 'sortie', 3, 'Consommation atelier', ilYa(13));
+
+  /* --- l'historique : ce dont l'outil apprend --------------------------------
+     Des dossiers rendus il y a des semaines ou des mois, archivés : on ne les
+     voit plus à l'atelier, mais ils sont la mémoire du garage. C'est d'eux que
+     la mémoire des prestations tire ce qu'elle sait — et le jeu de
+     démonstration montre les trois cas qu'on rencontre en vrai :
+
+       - le Clio 1.5 dCi (K9K 608) : trois vidanges sur ce moteur, sur trois
+         voitures différentes. L'outil la fait seul ;
+       - la 308 BlueHDi (DV6FC) : deux vidanges. Il propose, mais fait relire ;
+       - la Golf 2.0 TDI (CRBC) : jamais vidangée ici. Il sait qu'il faut de
+         l'huile et un filtre, pas lesquels. */
+  const vidange = e.prestations.find(p => p.code === 'MEC-01');
+  const plaquettesAv = e.prestations.find(p => p.code === 'MEC-04');
+  const v11 = veh({ clientId: c5.id, immat: 'FK258XY', marque: 'Renault', modele: 'Clio IV',
+    motorisation: '1.5 dCi 90', codeMoteur: 'K9K 608', energie: 'diesel', annee: 2016, km: 156000 });
+  const v12 = veh({ clientId: c7.id, immat: 'EZ369AB', marque: 'Renault', modele: 'Kangoo II',
+    motorisation: '1.5 dCi 90', codeMoteur: 'K9K 608', energie: 'diesel', annee: 2017, km: 224000,
+    notes: 'Utilitaire n°2 de la flotte.' });
+  const v13 = veh({ clientId: c2.id, immat: 'EV147CD', marque: 'Peugeot', modele: '308',
+    motorisation: '1.6 BlueHDi 120', codeMoteur: 'DV6FC', energie: 'diesel', annee: 2016, km: 131000 });
+  const filtreAirClio = parRef('FIL-A-001');
+  const filtreHuile308 = parRef('FIL-H-001');
+
+  const passe = (champs, jours, lignes) => {
+    const d = dos(Object.assign({
+      etape: 'livre', nature: 'meca', priorite: 'normale', archive: true,
+      entree: ilYa(jours + 1), lignes
+    }, champs));
+    d.sortie = ilYa(jours);
+    d.maj = d.sortie;
+    return d;
+  };
+  const ligneVidange = () => L({ type: 'forfait', ref: 'MEC-01', libelle: vidange ? vidange.libelle : 'Vidange',
+    qte: 1, prixHT: vidange ? vidange.prixHT : 79, prestationId: vidange ? vidange.id : null });
+  const huileK9K = (prix) => L({ type: 'piece', ref: 'TQ-INEO-5W30', libelle: 'Huile Total Quartz Ineo ECS 5W30',
+    qte: 4.5, unite: 'L', prixHT: prix, prixAchat: 6.20 });
+  const filtreK9K = (prix) => L({ type: 'piece', ref: 'LS867B', libelle: 'Filtre à huile Purflux LS867B',
+    qte: 1, prixHT: prix, prixAchat: 6.80 });
+  const airK9K = () => L({ type: 'piece', ref: filtreAirClio.ref, libelle: filtreAirClio.libelle,
+    qte: 1, prixHT: filtreAirClio.prixVente, pieceId: filtreAirClio.id });
+
+  /* Trois vidanges sur le K9K 608, trois voitures. */
+  passe({ clientId: c2.id, vehiculeId: v2.id, titre: 'Vidange', kmEntree: 196000 }, 250,
+    [ligneVidange(), huileK9K(12.50), filtreK9K(14.90), airK9K()]);
+  passe({ clientId: c5.id, vehiculeId: v11.id, titre: 'Vidange + plaquettes', kmEntree: 148000 }, 40, [
+    ligneVidange(), huileK9K(12.90), filtreK9K(15.50),
+    /* Un dossier qui mélange deux prestations : les plaquettes sont écrites
+       SOUS leur prestation, et c'est ce qui les en fait relever. */
+    L({ type: 'mo', ref: 'MEC-04', libelle: plaquettesAv ? plaquettesAv.libelle : 'Plaquettes avant',
+      qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettesAv ? plaquettesAv.id : null }),
+    L({ type: 'piece', ref: 'GDB1844', libelle: 'Plaquettes avant TRW GDB1844', qte: 1, prixHT: 48.00 })
+  ]);
+  passe({ clientId: c7.id, vehiculeId: v12.id, titre: 'Vidange', kmEntree: 218000 }, 140,
+    [ligneVidange(), huileK9K(12.90), filtreK9K(15.50), airK9K(),
+      L({ type: 'piece', ref: 'JOINT-14', libelle: 'Joint de vidange cuivre 14 mm', qte: 1, prixHT: 1.50 })]);
+
+  /* Deux vidanges sur le DV6FC : l'outil propose, mais il fait relire. */
+  const vidange308 = (jours, client, vehicule, prix) => passe(
+    { clientId: client.id, vehiculeId: vehicule.id, titre: 'Vidange' }, jours, [
+      ligneVidange(),
+      L({ type: 'piece', ref: 'TQ-INEO-5W30', libelle: 'Huile Total Quartz Ineo ECS 5W30',
+        qte: 3.75, unite: 'L', prixHT: prix }),
+      L({ type: 'piece', ref: filtreHuile308.ref, libelle: filtreHuile308.libelle, qte: 1,
+        prixHT: filtreHuile308.prixVente, pieceId: filtreHuile308.id })
+    ]);
+  vidange308(320, c1, v1, 12.50);
+  vidange308(90, c2, v13, 12.90);
 
   return e;
 }
