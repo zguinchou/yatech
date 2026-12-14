@@ -397,6 +397,14 @@ function rappelAcompte(ecran, f, t) {
   const demande = nombre(f.acompteDemande, 0);
   if (demande <= 0.005) return null;
   if (t.regle >= demande - 0.005) return null;
+  /* Une facture soldée n'a plus rien à réclamer. Si elle a fini SOUS
+     l'acompte demandé (une pièce reprise, une ligne retirée), les règlements
+     ne peuvent pas atteindre l'acompte sans trop-perçu : le rappel restait
+     pour toujours à côté de « soldée », et son bouton ouvrait une modale à
+     0,00 €. On prend le critère même de l'en-tête, pour qu'ils ne puissent
+     plus se contredire. Le titre garde le montant demandé : c'est celui du
+     devis, on ne le maquille pas pour cacher le bandeau. */
+  if (estSoldee(f, t)) return null;
 
   return h('div.panneau__corps', h('div.bandeau.bandeau--alerte', [
     icone('info'),
