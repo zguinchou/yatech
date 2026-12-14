@@ -41,7 +41,7 @@ export function preparerDemande(d) {
     ci: String(o.clientId || ''),
     cn: String(o.confrere || '').slice(0, 80),
     ve: String(o.vehicule || '').slice(0, 80),
-    im: plaqueNue(o.immat || ''),
+    im: plaqueNue(String(o.immat || '').slice(0, 20)).slice(0, 12),
     j: nombre(o.jour, 0) || 0,
     h: nombre(o.heure, 0) || 0,
     t: String(o.texte || '').slice(0, 600),
@@ -87,7 +87,12 @@ function borner(d) {
     ci: String(o.ci || '').slice(0, 40),
     cn: String(o.cn || '').slice(0, 80),
     ve: String(o.ve || '').slice(0, 80),
-    im: plaqueNue(o.im || ''),
+    /* La plaque aussi. Elle part dans le titre ET dans la note du créneau :
+       non coupée, deux lettres répétées et gzippées tiennent dans un SMS et
+       posaient neuf cent mille caractères dans le planning, recopiés à chaque
+       sauvegarde. On coupe avant `plaqueNue` (pas de regex sur un mégaoctet)
+       et après (ß devient SS en majuscules). Douze tiennent le SIV et le FNI. */
+    im: plaqueNue(String(o.im || '').slice(0, 20)).slice(0, 12),
     j: jourTenable ? jour : 0,
     h: borne(nombre(o.h, 0), 0, 1439),
     t: String(o.t || '').slice(0, 600),

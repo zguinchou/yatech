@@ -212,7 +212,10 @@ try {
       ['date en l’an 33000', { v: 1, j: 1e15, p: [] }],
       ['texte d’un mégaoctet', { v: 1, t: 'a'.repeat(1048576), p: [] }],
       ['heure absurde', { v: 1, h: 999999, p: [] }],
-      ['nom de confrère démesuré', { v: 1, cn: 'b'.repeat(5000), p: [] }]
+      ['nom de confrère démesuré', { v: 1, cn: 'b'.repeat(5000), p: [] }],
+      /* La plaque part dans le titre et la note du créneau : un code de mille
+         trois cents caractères y posait neuf cent mille caractères. */
+      ['plaque démesurée', { v: 1, im: 'AB'.repeat(450000), p: [] }]
     ];
     const vus = [];
     for (const [nom, charge] of cas) {
@@ -229,6 +232,7 @@ try {
           verdict = (p && p.length <= 20 && lignesBonnes && dateBonne
             && String(d.t || '').length <= 600
             && String(d.cn || '').length <= 80
+            && String(d.im || '').length <= 12
             && Number(d.h || 0) <= 1439) ? 'borné' : 'PASSE SANS BORNE';
         }
       } catch (e) { verdict = 'LÈVE : ' + String(e.message).slice(0, 40); }
