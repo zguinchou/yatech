@@ -857,6 +857,30 @@ groupe('Modifications et annulation', () => {
   verifie('n’importe quel texte est refusé', await deballer('pbonjour'), null);
   verifie('une grille d’une version future est refusée',
     await deballer(await emballer(Object.assign({}, gPro, { v: 99 }))), null);
+
+  /* Le prix annoncé au confrère, remise de sa fiche comprise, est celui que
+     la ligne du dossier facturera — au centime. Les prix ronds de la démo ne
+     le montrent pas : il faut une remise qui tombe sur un demi-centime
+     (89,90 € à 5 % = 4,495 € de remise). Un seul arrondi annonçait 85,41 €,
+     la facture sortait à 85,40 €. */
+  {
+    const confrere = Object.assign({}, pro, { remise: 5 });
+    const ctxC = calc.contexte(e.reglages, confrere);
+    const enGrille = (prixPro) => {
+      const p = { id: 'px', code: 'PX', libelle: 'Essai', famille: 'F', type: 'forfait',
+        actif: true, prixPro };
+      const g = preparerGrille(Object.assign({}, e, { prestations: [p],
+        reglages: Object.assign({}, e.reglages, { espacePro: {} }) }), confrere);
+      const ligne = { type: 'forfait', qte: 1, prixHT: calc.prixPrestation(p, ctxC),
+        remise: confrere.remise };
+      return [g.f[0][1][0][2], calc.totaux({ lignes: [ligne], remiseGlobale: 0 }, ctxC).ht];
+    };
+    for (const prixPro of [89.9, 99.5, 45.5]) {
+      const [grille, facture] = enGrille(prixPro);
+      verifie('remise sur un demi-centime : la grille dit ce que facture le dossier ('
+        + prixPro + ' € à 5 %)', grille, facture);
+    }
+  }
 }
 
 /* --- l'aller-retour d'une demande, asynchrone aussi ---------------------- */

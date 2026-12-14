@@ -23,9 +23,9 @@
    sur la page que reçoit le confrère.
    ========================================================================== */
 
-import { prixPrestation, contexte } from './calculs.js';
+import { prixPrestation, contexte, ligneChiffree } from './calculs.js';
 import { emballer, deballer as deballerBrut } from '../core/codec.js';
-import { nombre, cts } from '../core/util.js';
+import { nombre } from '../core/util.js';
 
 export const VERSION_GRILLE = 2;
 
@@ -66,8 +66,16 @@ export function preparerGrille(e, client) {
 
          On l'applique donc au prix qui voyage, exactement comme le dossier
          l'appliquera sur la ligne : le prix qu'il lit est le prix qui sera
-         facturé. C'est la seule version de cette phrase qui soit vraie. */
-      cts(prixPrestation(p, ctx) * (1 - nombre(client && client.remise, 0) / 100)),
+         facturé. C'est la seule version de cette phrase qui soit vraie.
+
+         « Exactement » veut dire par la MÊME fonction. La ligne arrondit la
+         remise, puis soustrait : deux arrondis. Un seul arrondi ici donnait
+         85,41 € sur la grille pour 85,40 € sur la facture (89,90 € à 5 %),
+         dès que la remise tombait sur un demi-centime. Recopier la formule ne
+         suffit pas non plus : `x * 5 / 100` et `x * (5 / 100)` ne tombent pas
+         sur le même flottant. On appelle donc `ligneChiffree`, comme le dossier,
+         avec la remise que `ajouterPrestation` posera sur la ligne. */
+      ligneChiffree({ qte: 1, prixHT: prixPrestation(p, ctx), remise: ctx.remiseClient }, ctx).ht,
       /* Le réglage « Afficher le temps de main-d'œuvre » est une promesse de
          discrétion, pas un cache d'écran : le lien est lisible par qui le
          tient. Éteint, le temps ne part donc pas du tout — sinon un `atob`
