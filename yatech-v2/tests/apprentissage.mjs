@@ -704,6 +704,118 @@ groupe('« Pièces habituelles » ne repropose pas ce qui est déjà là', (m) =
   verifie('et le geste refuse', act.ajouterPiecesHabituelles(d2.id, d2.lignes[0].id, []), null);
 });
 
+groupe('Une vidange « fin de fût » ne coupe pas l’huile en deux', ({ vidange, clio1, clio2, kangoo }) => {
+  const elf = (q) => L({ type: 'piece', ref: 'ELF-EVO', libelle: 'Huile Elf Evolution 5W30', qte: q || 4.5, unite: 'L', prixHT: 12.5 });
+  for (const j of [300, 250, 200, 150]) faitLe(j, j % 100 ? clio2 : kangoo, [lVidange(vidange), huile(), filtre()]);
+  faitLe(100, clio2, [lVidange(vidange), huile(null, 2), elf(2.5), filtre()]);
+  faitLe(60, kangoo, [lVidange(vidange), elf(), filtre()]);
+  faitLe(30, clio2, [lVidange(vidange), elf(), filtre()]);
+  const r = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
+  vrai('l’huile est dans le devis', r.pieces.some(p => /Huile/.test(p.ligne.libelle)));
+  verifie('une seule huile', r.pieces.filter(p => /Huile/.test(p.ligne.libelle)).length, 1);
+});
+
+groupe('Une pièce que le lexique ne nomme pas ne fait pas un devis « sûr » à tort', (m) => {
+  const { clio1, clio2, kangoo } = m;
+  const go = nouvellePrestation({ code: 'MEC-07', libelle: 'Remplacement filtre à gazole', type: 'forfait', prixHT: 45 });
+  S.etat.prestations.push(go);
+  const lGo = () => L({ type: 'forfait', ref: 'MEC-07', libelle: go.libelle, qte: 1, prixHT: 45, prestationId: go.id });
+  const fcs = () => L({ type: 'piece', ref: 'FCS745', libelle: 'Filtre à gazole Purflux FCS745', qte: 1, prixHT: 28 });
+  const wk = () => L({ type: 'piece', ref: 'WK939/2', libelle: 'Filtre à gazole Mann WK939/2', qte: 1, prixHT: 26 });
+  faitLe(300, clio2, [lGo(), fcs()]); faitLe(250, kangoo, [lGo(), fcs()]);
+  faitLe(60, clio2, [lGo(), wk()]); faitLe(20, kangoo, [lGo(), wk()]);
+  const r = R.proposer(S.etat, clio1, go.id, lit.prixDe(S.etat, clio1.clientId));
+  verifie('« gazole » est un filtre à carburant', R.sorteDe('Filtre à gazole Purflux FCS745'), 'Filtre à carburant');
+  verifie('le filtre est dans le devis, à relire', [r.pieces.map(p => p.ligne.ref), r.confiance], [['WK939/2'], 'probable']);
+  /* Une pièce vraiment inconnue, sous deux références : le filet. */
+  const joint = nouvellePrestation({ code: 'MEC-30', libelle: 'Joint spi', type: 'forfait', prixHT: 60 });
+  S.etat.prestations.push(joint);
+  const lJ = () => L({ type: 'forfait', ref: 'MEC-30', libelle: 'Joint spi', qte: 1, prixHT: 60, prestationId: joint.id });
+  const x = (ref) => L({ type: 'piece', ref, libelle: 'Bague Corteco ' + ref, qte: 1, prixHT: 9 });
+  faitLe(200, clio2, [lJ(), x('A1')]); faitLe(150, kangoo, [lJ(), x('A1')]);
+  faitLe(50, clio2, [lJ(), x('B2')]); faitLe(10, kangoo, [lJ(), x('B2')]);
+  const r2 = R.proposer(S.etat, clio1, joint.id, lit.prixDe(S.etat, clio1.clientId));
+  verifie('inconnue et changée de référence : à relire', r2.confiance, 'probable');
+  vrai('et il dit pourquoi', /ne sait pas la nommer/.test(r2.explication));
+});
+
+groupe('Un code moteur ne pose pas deux fois la même référence', ({ plaquettes, clio2, kangoo, part }) => {
+  const lP = () => L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettes.id });
+  const amo = (ref, cote) => L({ type: 'piece', ref, libelle: 'Amortisseur ' + cote, qte: 1, prixHT: 70 });
+  for (const [j, v] of [[90, clio2], [60, kangoo], [30, clio2]]) faitLe(j, v, [lP(), amo('G608', 'gauche'), amo('D608', 'droit')]);
+  const megane = nouveauVehicule({ clientId: part.id, immat: 'GG777GG', marque: 'Renault', modele: 'Megane III',
+    motorisation: '1.5 dCi 90', energie: 'diesel', codeMoteur: 'K9K 612' });
+  S.etat.vehicules.push(megane);
+  faitLe(15, megane, [lP(), amo('G612', 'gauche'), amo('D612', 'droit')]);
+  const r = R.proposer(S.etat, megane, plaquettes.id, lit.prixDe(S.etat, part.id));
+  verifie('le gauche ET le droit de ce code', r.pieces.map(p => p.ligne.ref).sort(), ['D612', 'G612']);
+});
+
+groupe('Au oui du client, le stock est relu', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1, clio2 } = m;
+  /* Un seul filtre en rayon, deux demandes de prix qui le voient toutes deux. */
+  S.etat.pieces.push(nouvellePiece({ ref: 'LS867B', libelle: 'Filtre à huile Purflux LS867B', qte: 1, prixAchat: 6, prixVente: 15.5 }));
+  const a = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], creerLeDevis: true });
+  const b = act.preparerDevisExpress({ vehiculeId: clio2.id, prestationIds: [vidange.id], creerLeDevis: true });
+  const filtreDe = (r) => lit.dossier(S.etat, r.dossier.id).lignes.find(l => l.ref === 'LS867B');
+  verifie('au chiffrage, les deux le voient au stock', [filtreDe(a).commande, filtreDe(b).commande], [null, null]);
+  act.accepterDevis(a.devis.id);
+  verifie('le premier oui le prend', filtreDe(a).commande, null);
+  act.changerEtape(b.dossier.id, 'atelier');
+  verifie('au second oui, il passe à commander', filtreDe(b).commande, 'a_commander');
+  vrai('et le dossier le dit', lit.dossier(S.etat, b.dossier.id).notes.some(n => /pris par un autre dossier/.test(n.texte)));
+});
+
+groupe('Un complément refusé sort du panier, ce qui est signé y reste', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  const d = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'devis',
+    lignes: [lVidange(vidange), Object.assign(huile(), { commande: 'a_commander' })] });
+  S.etat.dossiers.push(d);
+  const v1 = act.creerDevis(d.id, {});
+  act.accepterDevis(v1.id);
+  /* Le complément : des plaquettes, au panier, dans une version 2. */
+  const x = lit.dossier(S.etat, d.id);
+  x.lignes.push(L({ type: 'piece', ref: 'GDB1844', libelle: 'Plaquettes avant TRW', qte: 1, prixHT: 39, commande: 'a_commander' }));
+  const v2 = act.creerDevis(d.id, {});
+  act.refuserDevis(v2.id, 'pas maintenant');
+  const y = lit.dossier(S.etat, d.id);
+  verifie('les plaquettes refusées sortent du panier', y.lignes.find(l => l.ref === 'GDB1844').commande, null);
+  verifie('l’huile signée y reste', y.lignes.find(l => l.ref === 'INEO-5W30').commande, 'a_commander');
+  vrai('et le dossier dit ce qui reste à retirer', y.notes.some(n => /Plaquettes avant TRW/.test(n.texte) && /facture/.test(n.texte)));
+});
+
+groupe('L’accord garde ce qui a été acheté hors devis', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  /* Une vidange nue : sans devis, le panneau la complèterait. */
+  const d = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'devis', lignes: [lVidange(vidange)] });
+  S.etat.dossiers.push(d);
+  vrai('sans devis, le panneau propose', R.piecesHabituelles(S.etat, d, lit.prixDe(S.etat, d.clientId)).length === 1);
+  const dv = act.creerDevis(d.id, {});
+  vrai('pendant qu’un devis attend, « Pièces habituelles » se tait',
+    R.piecesHabituelles(S.etat, lit.dossier(S.etat, d.id), lit.prixDe(S.etat, d.clientId)).length === 0);
+  const x = lit.dossier(S.etat, d.id);
+  const ajout = L({ type: 'piece', ref: 'LS867B', libelle: 'Filtre à huile Purflux LS867B', qte: 1, prixHT: 15.5 });
+  x.lignes.push(ajout);
+  act.commanderPiece(d.id, ajout.id, {});
+  act.accepterDevis(dv.id);
+  const y = lit.dossier(S.etat, d.id);
+  verifie('le filtre commandé hors devis est toujours là, commandé', (y.lignes.find(l => l.id === ajout.id) || {}).commande, 'commandee');
+  vrai('et la note le dit', y.notes.some(n => /hors devis/.test(n.texte)));
+});
+
+groupe('« Rendu » ne lève pas la demande de prix, la facture si', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  const r = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], creerLeDevis: false });
+  act.changerEtape(r.dossier.id, 'livre');
+  vrai('rangée en « Rendu » : toujours une demande de prix', lit.dossier(S.etat, r.dossier.id).demandeDePrix);
+  act.creerFacture(r.dossier.id);
+  faux('facturée : le travail a été fait', lit.dossier(S.etat, r.dossier.id).demandeDePrix);
+});
+
 /* ==========================================================================
    BILAN
    ========================================================================== */

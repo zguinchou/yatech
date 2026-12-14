@@ -17,7 +17,7 @@ import {
   nouvelleIntervention, nouveauCreneau, prochainNumero, ETAPES_OUVERTES, CLES_ETAPES,
   nouveauClient, nouveauVehicule, codeMoteurNet
 } from './schema.js';
-import { devisExpress, reglageAuto, piecesHabituelles } from './recettes.js';
+import { devisExpress, reglageAuto, piecesHabituelles, stockDisponible } from './recettes.js';
 import { totaux, contexte, figerLignes, lignesDeDevis, CHAMPS_ACHAT, prixPiece, prixPrestation } from './calculs.js';
 import * as lit from './selecteurs.js';
 
@@ -46,8 +46,43 @@ export function ouvrirDossier(champs) {
  * parc, le planning et la facturation d'accord entre eux.
  */
 /** Les étapes où l'on travaille sur la voiture : on y est entré parce que le
- *  client a dit oui. */
+ *  client a dit oui. « Rendu » n'en est pas : on s'en sert aussi pour ranger
+ *  une demande restée sans suite, et la prendre pour du travail fait
+ *  apprendrait à l'outil un devis que personne n'a accepté. */
 const ETAPES_DE_TRAVAIL = ['piece', 'atelier', 'controle', 'pret'];
+
+/**
+ * Le client a dit oui : la demande de prix devient un vrai dossier.
+ *
+ * Pendant qu'il réfléchissait, le rayon a pu être pris par un autre dossier —
+ * une demande de prix ne réserve rien. On le relit donc AVANT de lever la
+ * marque (le dossier ne se compte pas lui-même), et ce qui n'y est plus passe
+ * « à commander », en le disant. Sinon le même dernier filtre était promis à
+ * deux voitures, et aucune des deux ne le faisait commander.
+ */
+function confirmerDemande(e, d) {
+  if (!d || !d.demandeDePrix) return;
+  const dispo = stockDisponible(e);
+  const passees = [];
+  for (const l of d.lignes || []) {
+    if (l.type !== 'piece' || !l.pieceId || l.commande || l.sortieFaite) continue;
+    const reste = dispo.has(l.pieceId) ? dispo.get(l.pieceId) : 0;
+    const q = nombre(l.qte, 0);
+    if (reste >= q) { dispo.set(l.pieceId, reste - q); continue; }
+    const p = lit.piece(e, l.pieceId);
+    l.commande = 'a_commander';
+    l.fournisseurId = l.fournisseurId || (p && p.fournisseurId) || null;
+    passees.push(l.libelle || l.ref || 'pièce');
+  }
+  d.demandeDePrix = false;
+  if (passees.length) {
+    if (!Array.isArray(d.notes)) d.notes = [];
+    d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(),
+      texte: (passees.length > 1 ? passees.length + ' pièces passées' : '1 pièce passée')
+        + ' à commander : le rayon a été pris par un autre dossier pendant que le client réfléchissait ('
+        + passees.join(', ') + ').' });
+  }
+}
 
 export function changerEtape(dossierId, etape) {
   if (!CLES_ETAPES.includes(etape)) return null;
@@ -60,7 +95,7 @@ export function changerEtape(dossierId, etape) {
     /* Le travail commence (le client a dit oui au téléphone, sans signer de
        devis) : la demande de prix devient un vrai dossier — son panier, des
        commandes à passer ; ses pièces en rayon, du stock pris. */
-    if (d.demandeDePrix && ETAPES_DE_TRAVAIL.includes(etape)) d.demandeDePrix = false;
+    if (ETAPES_DE_TRAVAIL.includes(etape)) confirmerDemande(e, d);
 
     /* Le véhicule est rendu : il ne prend plus de place, et la date de sortie
        s'inscrit toute seule. Personne ne pense à libérer une place à la main. */
@@ -720,8 +755,29 @@ export function accepterDevis(devisId, signature) {
         l.auto = null;
         return l;
       });
+      /* Ce qui a été ajouté au dossier APRÈS le devis, et déjà acheté ou sorti
+         du rayon, ne disparaît pas avec l'accord : une pièce commandée est en
+         route, qu'elle soit au devis ou non. Ce qui n'était qu'au panier s'en
+         va avec les lignes que le client n'a pas eues sous les yeux. On le dit. */
+      const ids = new Set((dv.lignes || []).map(l => l.id));
+      const gardees = [], perdues = [];
+      for (const a of avant.values()) {
+        if (ids.has(a.id) || a.type !== 'piece') continue;
+        if (a.commande === 'commandee' || a.commande === 'recue' || a.sortieFaite) gardees.push(a);
+        else if (a.commande === 'a_commander') perdues.push(a);
+      }
+      d.lignes.push(...gardees);
+      if (gardees.length || perdues.length) {
+        if (!Array.isArray(d.notes)) d.notes = [];
+        d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(), texte: 'Accord du devis '
+          + (dv.numero || '') + ' : '
+          + (gardees.length ? gardees.length + ' pièce(s) achetée(s) hors devis gardée(s) au dossier ('
+            + gardees.map(l => l.libelle || l.ref).join(', ') + ') — elles iront sur la facture, le client ne les a pas vues au devis. ' : '')
+          + (perdues.length ? perdues.length + ' pièce(s) hors devis retirée(s) du panier ('
+            + perdues.map(l => l.libelle || l.ref).join(', ') + ').' : '') });
+      }
       d.remiseGlobale = dv.remiseGlobale;
-      d.demandeDePrix = false;
+      confirmerDemande(e, d);
       if (d.etape === 'accord' || d.etape === 'devis') d.etape = 'atelier';
       d.maj = Date.now();
     }
@@ -738,22 +794,44 @@ export function refuserDevis(devisId, motif) {
     if (motif) dv.motDuJour = motif;
     dv.maj = Date.now();
 
-    /* On ne touche pas aux lignes du dossier : elles peuvent être celles
-       d'un AUTRE devis, déjà accepté — vider « le panier » au refus d'une
-       version 1 vidait celui de la version 2 signée. Le panier d'une demande
-       de prix, lui, ne compte nulle part tant que le client n'a pas dit oui.
-       Dans un vrai dossier, on prévient : ce qui reste à commander n'a peut-
-       être plus lieu d'être. */
+    /* Les lignes du dossier peuvent être celles d'un AUTRE devis, accepté ou
+       encore en attente : vider tout « le panier » au refus d'une version 1
+       vidait celui de la version 2 signée. On ne retire donc du panier que ce
+       qui n'appartient qu'au devis refusé — un complément dont le client ne
+       veut pas — et on dit ce qui reste dans le dossier, qui partirait sinon
+       sur la facture. Le panier d'une demande de prix, lui, ne compte nulle
+       part tant que le client n'a pas dit oui. */
     const d = lit.dossier(e, dv.dossierId);
-    const autreAccepte = (e.devis || []).some(x => x.dossierId === dv.dossierId && x.id !== dv.id
-      && x.statut === 'accepte');
-    if (d && !d.demandeDePrix && !autreAccepte) {
-      const restent = (d.lignes || []).filter(l => l.commande === 'a_commander').length;
-      if (restent) {
-        if (!Array.isArray(d.notes)) d.notes = [];
-        d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(),
-          texte: 'Devis refusé : ' + restent + (restent > 1 ? ' pièces restent' : ' pièce reste')
-            + ' « à commander » dans le dossier — à retirer si le client n’en veut plus.' });
+    const autres = (e.devis || []).filter(x => x.dossierId === dv.dossierId && x.id !== dv.id
+      && (x.statut === 'accepte' || x.statut === 'envoye'));
+    if (d && !d.demandeDePrix) {
+      if (!Array.isArray(d.notes)) d.notes = [];
+      if (autres.some(x => x.statut === 'accepte')) {
+        const vivantes = new Set(autres.flatMap(x => (x.lignes || []).map(l => l.id)));
+        const duRefus = new Set((dv.lignes || []).map(l => l.id));
+        const seules = (d.lignes || []).filter(l => duRefus.has(l.id) && !vivantes.has(l.id));
+        let retirees = 0;
+        for (const l of seules) {
+          if (l.commande !== 'a_commander') continue;
+          l.commande = null; l.fournisseurId = null;
+          retirees++;
+        }
+        const commandees = seules.filter(l => l.commande === 'commandee' || l.commande === 'recue');
+        if (seules.length) {
+          d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(), texte: 'Devis ' + (dv.numero || '')
+            + ' refusé : ' + (retirees ? retirees + ' pièce(s) retirée(s) du panier. ' : '')
+            + (commandees.length ? commandees.length + ' déjà commandée(s) : à décommander ou à garder ('
+              + commandees.map(l => l.libelle || l.ref).join(', ') + '). ' : '')
+            + seules.length + ' ligne(s) qu’il était seul à porter restent au dossier ('
+            + seules.map(l => l.libelle || l.ref).join(', ') + ') — à retirer, sinon elles iront sur la facture.' });
+        }
+      } else {
+        const restent = (d.lignes || []).filter(l => l.commande === 'a_commander').length;
+        if (restent) {
+          d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(),
+            texte: 'Devis refusé : ' + restent + (restent > 1 ? ' pièces restent' : ' pièce reste')
+              + ' « à commander » dans le dossier — à retirer si le client n’en veut plus.' });
+        }
       }
     }
     return dv;
@@ -797,6 +875,8 @@ export function creerFacture(dossierId, champs) {
 
     e.factures.push(f);
     d.factureId = f.id;
+    /* On facture : le travail a été fait, ce n'est plus une demande de prix. */
+    d.demandeDePrix = false;
     d.maj = Date.now();
     return f;
   }, { cible: { type: 'dossiers', id: dossierId } });

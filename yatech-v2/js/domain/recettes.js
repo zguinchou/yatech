@@ -121,6 +121,8 @@ const SORTES = [
   ['filtre habitacle', 'Filtre d’habitacle'], ['filtre pollen', 'Filtre d’habitacle'],
   ['filtre a carburant', 'Filtre à carburant'], ['filtre a gasoil', 'Filtre à carburant'],
   ['filtre gasoil', 'Filtre à carburant'], ['filtre carburant', 'Filtre à carburant'],
+  ['filtre a gazole', 'Filtre à carburant'], ['filtre gazole', 'Filtre à carburant'],
+  ['filtre go', 'Filtre à carburant'],
   ['filtre a essence', 'Filtre à carburant'],
   ['kit distribution', 'Kit de distribution'], ['kit de distribution', 'Kit de distribution'],
   ['courroie accessoire', 'Courroie d’accessoires'], ['courroie d accessoires', 'Courroie d’accessoires'],
@@ -573,10 +575,20 @@ export function proposer(etat, vehicule, prestationId, ctx, index, stock) {
     if (!parSorte.has(o.sorte)) parSorte.set(o.sorte, []);
     parSorte.get(o.sorte).push(o);
   }
+  /* « Montées ensemble », c'est la plupart du temps, pas une fois : le jour
+     où le fût de Total se vide en pleine vidange et qu'on finit à l'Elf, les
+     deux huiles sont dans le même dossier — ce n'est pas une vidange à deux
+     huiles. Une seule fois suffisait à couper la sorte en deux, et l'huile
+     sortait du devis. */
+  const ensemble = (a, b) => {
+    let communs = 0;
+    for (const id of a.fois) if (b.fois.has(id)) communs++;
+    return communs * 2 > Math.min(a.fois.size, b.fois.size);
+  };
   for (const refs of parSorte.values()) {
     const sousGroupes = [];
     for (const o of refs.slice().sort((a, b) => b.fois.size - a.fois.size)) {
-      const avec = sousGroupes.find(g => g.every(x => !Array.from(o.fois).some(id => x.fois.has(id))));
+      const avec = sousGroupes.find(g => g.every(x => !ensemble(o, x)));
       if (avec) avec.push(o); else sousGroupes.push([o]);
     }
     groupes.push(...sousGroupes);
@@ -594,14 +606,19 @@ export function proposer(etat, vehicule, prestationId, ctx, index, stock) {
     return refs.slice().sort((a, b) => (score(b) - score(a)) || ((b.dernier || 0) - (a.dernier || 0)))[0];
   };
 
+  /* Une référence que le code a reçue ne remplace qu'UNE pièce : l'amortisseur
+     gauche et le droit sont deux groupes de la même sorte, ils ne prennent
+     pas tous deux la référence du gauche. */
+  const dejaPrises = new Set();
   const choisis = groupes.map(refs => {
     const presence = new Set(refs.flatMap(o => Array.from(o.fois))).size;
     let elue = elire(refs);
     let surCeCode = false;
     if (recCode && elue.sorte) {
-      const dejaVue = Array.from(recCode.pieces.values()).filter(x => x.sorte === elue.sorte)
+      const dejaVue = Array.from(recCode.pieces.values())
+        .filter(x => x.sorte === elue.sorte && !dejaPrises.has(x.cle))
         .sort((a, b) => (b.dernier || 0) - (a.dernier || 0))[0];
-      if (dejaVue) { elue = dejaVue; surCeCode = true; }
+      if (dejaVue) { elue = dejaVue; surCeCode = true; dejaPrises.add(dejaVue.cle); }
     }
     return { elue, presence, surCeCode };
   }).filter(x => x.presence * 2 >= fois)
@@ -667,6 +684,23 @@ export function proposer(etat, vehicule, prestationId, ctx, index, stock) {
   /* --- ce que l'outil dit de l'ensemble ---------------------------------- */
   let confiance = exact && fois >= regl.seuil ? 'sur' : (generique ? 'a_completer' : 'probable');
   for (const p of pieces) confiance = pire(confiance, p.confiance);
+
+  /* Le filet des pièces que le lexique ne sait pas nommer : chacune est
+     comptée seule, si bien qu'un changement de marque la fait passer sous
+     les trois quarts sans que rien ne le dise. Quand plusieurs références
+     inconnues jamais montées ensemble couvrent, à elles toutes, presque toutes
+     les fois, c'est probablement la même pièce sous deux noms : l'outil ne
+     s'engage pas. */
+  let doute = '';
+  if (!generique) {
+    const inconnues = Array.from(rec.pieces.values()).filter(o => !o.sorte && o.fois.size * 4 < fois * 3);
+    const union = new Set(inconnues.flatMap(o => Array.from(o.fois)));
+    if (inconnues.length > 1 && union.size * 4 >= fois * 3
+      && inconnues.some((a, i) => inconnues.some((b, j) => j > i && !ensemble(a, b)))) {
+      confiance = pire(confiance, 'probable');
+      doute = ' Une pièce a changé de référence et l’outil ne sait pas la nommer : à relire.';
+    }
+  }
   if (!pieces.length && rec.niveau === 'tous') confiance = 'a_completer';
 
   return {
@@ -674,7 +708,8 @@ export function proposer(etat, vehicule, prestationId, ctx, index, stock) {
     explication: (generique
       ? 'Jamais faite sur ce moteur : l’outil sait quelles pièces il faut, pas lesquelles.'
       : 'Faite ' + fois + ' fois sur ' + rec.nom + '.'
-        + (rec.niveau === 'moteur' && aUnCode ? ' Ce code moteur-ci n’y suffit pas encore : à relire.' : '')),
+        + (rec.niveau === 'moteur' && aUnCode ? ' Ce code moteur-ci n’y suffit pas encore : à relire.' : '')
+        + doute),
     explicationTemps
   };
 }
@@ -733,6 +768,10 @@ export function piecesHabituelles(etat, dossier, ctx, index) {
      elle (elle en a recopié les lignes une fois pour toutes), et finirait
      commandé sans être jamais facturé. */
   if (dossier.factureId) return [];
+  /* Un devis attend la réponse du client : ce qu'on ajouterait au dossier
+     n'y est pas, et l'accord le ferait disparaître. Ce qui manque appartient
+     à une nouvelle version du devis. */
+  if ((etat.devis || []).some(x => x.dossierId === dossier.id && (x.statut === 'envoye' || x.statut === 'brouillon'))) return [];
   const vehicule = (etat.vehicules || []).find(v => v.id === dossier.vehiculeId) || null;
   if (!vehicule) return [];
   const actives = (etat.prestations || []);
