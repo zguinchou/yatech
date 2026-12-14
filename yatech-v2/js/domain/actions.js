@@ -18,7 +18,7 @@ import {
   nouveauClient, nouveauVehicule, codeMoteurNet
 } from './schema.js';
 import { devisExpress, reglageAuto, piecesHabituelles } from './recettes.js';
-import { totaux, contexte, figerLignes, prixPiece, prixPrestation } from './calculs.js';
+import { totaux, contexte, figerLignes, lignesDeDevis, CHAMPS_ACHAT, prixPiece, prixPrestation } from './calculs.js';
 import * as lit from './selecteurs.js';
 
 const qui = () => (S.moi ? S.moi.id : null);
@@ -45,6 +45,10 @@ export function ouvrirDossier(champs) {
  * C'est la fonction la plus importante de l'outil : c'est elle qui garde le
  * parc, le planning et la facturation d'accord entre eux.
  */
+/** Les étapes où l'on travaille sur la voiture : on y est entré parce que le
+ *  client a dit oui. */
+const ETAPES_DE_TRAVAIL = ['piece', 'atelier', 'controle', 'pret'];
+
 export function changerEtape(dossierId, etape) {
   if (!CLES_ETAPES.includes(etape)) return null;
   return maj('Dossier déplacé en « ' + etape + ' »', (e) => {
@@ -53,6 +57,10 @@ export function changerEtape(dossierId, etape) {
     const avant = d.etape;
     d.etape = etape;
     d.maj = Date.now();
+    /* Le travail commence (le client a dit oui au téléphone, sans signer de
+       devis) : la demande de prix devient un vrai dossier — son panier, des
+       commandes à passer ; ses pièces en rayon, du stock pris. */
+    if (d.demandeDePrix && ETAPES_DE_TRAVAIL.includes(etape)) d.demandeDePrix = false;
 
     /* Le véhicule est rendu : il ne prend plus de place, et la date de sortie
        s'inscrit toute seule. Personne ne pense à libérer une place à la main. */
@@ -494,7 +502,7 @@ function devisDuDossier(e, d, champs) {
     clientId: d.clientId,
     vehiculeId: d.vehiculeId,
     version: anciens.length + 1,
-    lignes: figerLignes(d.lignes),
+    lignes: lignesDeDevis(d.lignes),
     remiseGlobale: d.remiseGlobale,
     objet: d.titre || '',
     valableJusquau: plusJours(Date.now(), nombre(r.validiteDevis, 30))
@@ -567,7 +575,7 @@ export function preparerDevisExpress(o) {
     const ids = (opts.prestationIds || []).filter(id => lit.prestation(e, id));
     if (!ids.length) return null;
     const ctx = lit.prixDe(e, client ? client.id : vehicule.clientId);
-    const plan = devisExpress(e, vehicule, ids, ctx);
+    const plan = devisExpress(e, vehicule, ids, ctx, null, opts.avec || []);
     const avec = new Set(opts.avec || []);
 
     /* --- le dossier --------------------------------------------------------- */
@@ -583,6 +591,7 @@ export function preparerDevisExpress(o) {
       /* Le véhicule n'est pas forcément au garage : c'est une demande de prix.
          L'étape le dit, et il n'occupe aucune place du parc. */
       etape: 'devis',
+      demandeDePrix: true,
       demande: String(opts.demande || '').slice(0, 2000),
       entree: Date.now()
     });
@@ -667,6 +676,8 @@ export function envoyerDevis(devisId) {
     if (!dv) return null;
     dv.statut = 'envoye';
     dv.envoyeLe = Date.now();
+    /* Ce qui est parti chez le client a été relu par celui qui l'envoie. */
+    for (const l of dv.lignes || []) l.auto = null;
     /* Le devis parti est un engagement de prix, TVA comprise : le TTC que le
        client a sous les yeux doit rester celui-là, quoi qu'on règle ensuite. */
     figerLaTvaDe(e, dv);
@@ -692,9 +703,25 @@ export function accepterDevis(devisId, signature) {
     const d = lit.dossier(e, dv.dossierId);
     if (d) {
       /* Les lignes acceptées redeviennent celles du dossier : c'est ce que
-         l'atelier va faire, et c'est ce qui partira en facture. */
-      d.lignes = figerLignes(dv.lignes);
+         l'atelier va faire, et c'est ce qui partira en facture.
+         Mais ce qui s'est passé DANS le dossier depuis la création du devis
+         reste vrai : une pièce commandée entre-temps est commandée, une pièce
+         déjà sortie du rayon est sortie. On le reprend ligne par ligne, par
+         identifiant (un devis garde ceux des lignes qu'il fige). Recopier le
+         devis tel quel remettait « à commander » une pièce déjà commandée. */
+      const avant = new Map((d.lignes || []).map(l => [l.id, l]));
+      d.lignes = figerLignes(dv.lignes).map(l => {
+        const a = avant.get(l.id);
+        for (const k of CHAMPS_ACHAT) l[k] = a ? (a[k] === undefined ? null : a[k]) : null;
+        l.fournisseurId = a ? (a.fournisseurId || null) : null;
+        if (a && a.sortieFaite) l.sortieFaite = true;
+        if (a && a.fait) l.fait = true;
+        /* Le client a accepté ces lignes : il n'y a plus rien à relire. */
+        l.auto = null;
+        return l;
+      });
       d.remiseGlobale = dv.remiseGlobale;
+      d.demandeDePrix = false;
       if (d.etape === 'accord' || d.etape === 'devis') d.etape = 'atelier';
       d.maj = Date.now();
     }
@@ -711,24 +738,22 @@ export function refuserDevis(devisId, motif) {
     if (motif) dv.motDuJour = motif;
     dv.maj = Date.now();
 
-    /* Le devis express remplit le panier dès qu'il prépare un devis. Un devis
-       refusé ne doit pas y laisser ses pièces : quelqu'un finirait par les
-       commander en passant la commande du lundi. On retire ce qui n'est
-       qu'« à commander » — ce qui est déjà commandé reste, c'est un vrai
-       achat — et on le dit dans le dossier. */
+    /* On ne touche pas aux lignes du dossier : elles peuvent être celles
+       d'un AUTRE devis, déjà accepté — vider « le panier » au refus d'une
+       version 1 vidait celui de la version 2 signée. Le panier d'une demande
+       de prix, lui, ne compte nulle part tant que le client n'a pas dit oui.
+       Dans un vrai dossier, on prévient : ce qui reste à commander n'a peut-
+       être plus lieu d'être. */
     const d = lit.dossier(e, dv.dossierId);
-    if (d) {
-      let retirees = 0;
-      for (const l of d.lignes || []) {
-        if (l.commande !== 'a_commander') continue;
-        l.commande = null; l.fournisseurId = null;
-        retirees++;
-      }
-      if (retirees) {
+    const autreAccepte = (e.devis || []).some(x => x.dossierId === dv.dossierId && x.id !== dv.id
+      && x.statut === 'accepte');
+    if (d && !d.demandeDePrix && !autreAccepte) {
+      const restent = (d.lignes || []).filter(l => l.commande === 'a_commander').length;
+      if (restent) {
         if (!Array.isArray(d.notes)) d.notes = [];
         d.notes.push({ id: id('not'), quand: Date.now(), qui: qui(),
-          texte: retirees + (retirees > 1 ? ' pièces retirées du panier' : ' pièce retirée du panier')
-            + ' : devis refusé.' });
+          texte: 'Devis refusé : ' + restent + (restent > 1 ? ' pièces restent' : ' pièce reste')
+            + ' « à commander » dans le dossier — à retirer si le client n’en veut plus.' });
       }
     }
     return dv;
@@ -761,7 +786,7 @@ export function creerFacture(dossierId, champs) {
       dossierId: d.id,
       clientId: d.clientId,
       vehiculeId: d.vehiculeId,
-      lignes: figerLignes(d.lignes),
+      lignes: figerLignes(d.lignes).map(l => Object.assign(l, { auto: null })),
       remiseGlobale: d.remiseGlobale,
       statut: 'attente',
       echeanceLe: plusJours(Date.now(), nombre(r.delaiPaiement, 30)),

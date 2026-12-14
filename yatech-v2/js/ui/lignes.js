@@ -121,8 +121,14 @@ export function editeurLignes(o) {
        personne n'y a touché : c'est la liste de ce qu'il reste à relire. Le
        premier geste sur la ligne la tient pour relue. */
     const confiance = !lecture && l.auto && l.auto !== 'sur' ? CONFIANCES[l.auto] : null;
+    /* La pastille se touche : une ligne juste n'a rien à retaper pour être
+       dite relue. */
     const pastille = confiance
-      ? h('span.pastille.pastille--' + confiance.ton + '.ligne__auto', { title: confiance.aide }, confiance.nom)
+      ? h('button.pastille.pastille--' + confiance.ton + '.ligne__auto', {
+          type: 'button', title: confiance.aide + ' Toucher pour la marquer relue.',
+          'aria-label': confiance.nom + ' — marquer cette ligne comme relue',
+          onclick: () => { relue(); if (opts.surChangement) opts.surChangement(lignes, remiseGlobale); }
+        }, [h('span', confiance.nom), icone('croix', { taille: 11 })])
       : null;
     const relue = () => {
       if (!l.auto) return;
@@ -259,6 +265,9 @@ export function editeurLignes(o) {
       actions: [
         { texte: 'Annuler', ton: 'contour' },
         { texte: 'Enregistrer', ton: 'fort', faire: () => {
+          /* Donner sa référence à une ligne « à compléter », c'est l'avoir
+             relue : la pastille s'en va. */
+          if (l.auto && ref.lire() !== (l.ref || '')) l.auto = null;
           l.ref = ref.lire(); l.detail = det.lire(); l.unite = unite.lire();
           peindre(); prevenir();
         } }

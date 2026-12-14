@@ -64,6 +64,7 @@
 import { nombre, nu, cts, JOUR } from '../core/util.js';
 import { CONFIANCES, codeMoteurNet } from './schema.js';
 import { contexte, prixPrestation, prixPiece } from './calculs.js';
+import { reservations } from './selecteurs.js';
 
 /* ==========================================================================
    RECONNAÎTRE UN MOTEUR
@@ -114,6 +115,7 @@ export function signaturesDe(v) {
    ========================================================================== */
 
 const SORTES = [
+  ['filtre a huile de boite', 'Filtre de boîte'], ['filtre de boite', 'Filtre de boîte'],
   ['filtre a huile', 'Filtre à huile'], ['filtre huile', 'Filtre à huile'],
   ['filtre a air', 'Filtre à air'], ['filtre air', 'Filtre à air'],
   ['filtre habitacle', 'Filtre d’habitacle'], ['filtre pollen', 'Filtre d’habitacle'],
@@ -124,21 +126,42 @@ const SORTES = [
   ['courroie accessoire', 'Courroie d’accessoires'], ['courroie d accessoires', 'Courroie d’accessoires'],
   ['pompe a eau', 'Pompe à eau'],
   ['kit embrayage', 'Kit d’embrayage'], ['kit d embrayage', 'Kit d’embrayage'],
+  /* L'avant et l'arrière sont deux pièces : les confondre, c'était garder
+     une seule paire de plaquettes sur un freinage complet. */
   ['plaquettes avant', 'Plaquettes avant'], ['plaquettes arriere', 'Plaquettes arrière'],
   ['disques avant', 'Disques avant'], ['disques arriere', 'Disques arrière'],
+  ['amortisseurs avant', 'Amortisseurs avant'], ['amortisseurs arriere', 'Amortisseurs arrière'],
+  ['balais avant', 'Balais avant'], ['balais arriere', 'Balais arrière'],
   ['plaquettes', 'Plaquettes'], ['disques', 'Disques'],
   ['liquide de frein', 'Liquide de frein'], ['liquide de refroidissement', 'Liquide de refroidissement'],
-  ['bougies de prechauffage', 'Bougies de préchauffage'], ['bougie de prechauffage', 'Bougies de préchauffage'],
-  ['bougies d allumage', 'Bougies d’allumage'], ['bougies', 'Bougies'], ['bougie', 'Bougies'],
+  ['bougies de prechauffage', 'Bougies de préchauffage'],
+  ['bougies d allumage', 'Bougies d’allumage'], ['bougies', 'Bougies'],
   ['joint de vidange', 'Joint de vidange'], ['bouchon de vidange', 'Bouchon de vidange'],
   ['balais', 'Balais d’essuie-glace'], ['batterie', 'Batterie'],
-  ['amortisseurs', 'Amortisseurs'], ['amortisseur', 'Amortisseurs'],
+  ['amortisseurs', 'Amortisseurs'],
+  /* L'huile de boîte ou de pont n'est pas de l'huile moteur : avant
+     « huile », sinon une vidange de boîte prenait la place de l'huile. */
+  ['huile de boite', 'Huile de boîte'], ['huile boite', 'Huile de boîte'], ['huile bva', 'Huile de boîte'],
+  ['huile de pont', 'Huile de pont'], ['huile pont', 'Huile de pont'],
   ['huile moteur', 'Huile moteur'], ['huile', 'Huile moteur'], ['additif', 'Additif']
+];
+
+/* Ce que l'atelier écrit et que le lexique ne doit pas avoir à prévoir mot à
+   mot : les abréviations (« AV », « AR », « arr. »), le singulier, et « de
+   frein » entre la pièce et son côté. */
+const ECRITURES = [
+  [/\bav\b/g, 'avant'], [/\b(ar|arr)\b/g, 'arriere'],
+  [/\bplaquette\b/g, 'plaquettes'], [/\bdisque\b/g, 'disques'],
+  [/\bamortisseur\b/g, 'amortisseurs'], [/\bbalai\b/g, 'balais'], [/\bbougie\b/g, 'bougies'],
+  [/\b(plaquettes|disques) de frein\b/g, '$1'], [/\bbalais (d )?essuie glaces?\b/g, 'balais'],
+  [/\bboite de vitesses?\b/g, 'boite'], [/\bboite auto(matique)?\b/g, 'boite']
 ];
 
 /** La sorte d'une pièce d'après son libellé, ou null si on ne la reconnaît pas. */
 export function sorteDe(libelle) {
-  const t = ' ' + nu(libelle).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  let n = nu(libelle).replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const [motif, par] of ECRITURES) n = n.replace(motif, par);
+  const t = ' ' + n + ' ';
   for (const [motif, nom] of SORTES) {
     if (t.includes(' ' + motif + ' ')) return nom;
   }
@@ -185,14 +208,31 @@ function clePiece(l) {
   return lib ? 'l:' + lib : null;
 }
 
-/** Les dossiers dont on a le droit d'apprendre, avec les lignes qui comptent. */
+/**
+ * Les dossiers dont on a le droit d'apprendre, avec les lignes qui comptent.
+ *
+ * Un dossier enseigne quand le travail a été FAIT : facturé, ou rendu après
+ * un accord. Un devis refusé ou périmé, puis la voiture rendue, n'enseigne
+ * rien — sinon chaque refus rangé comptait comme une distribution de plus, au
+ * prix d'il y a un an recopié dans le devis, et ce vieux prix devenait
+ * « sûr ». Une demande de prix restée sans accord n'enseigne rien non plus.
+ */
 export function dossiersQuiEnseignent(etat) {
   const factures = new Map((etat.factures || []).map(f => [f.id, f]));
+  const devisPar = new Map();
+  for (const dv of etat.devis || []) {
+    if (!devisPar.has(dv.dossierId)) devisPar.set(dv.dossierId, []);
+    devisPar.get(dv.dossierId).push(dv);
+  }
   const vus = [];
   for (const d of etat.dossiers || []) {
     const f = d.factureId ? factures.get(d.factureId) : null;
     const facturee = !!f && f.statut !== 'attente';
-    if (d.etape !== 'livre' && !facturee) continue;
+    if (!facturee) {
+      if (d.etape !== 'livre' || d.demandeDePrix) continue;
+      const devis = devisPar.get(d.id) || [];
+      if (devis.length && !devis.some(x => x.statut === 'accepte')) continue;
+    }
     const lignes = Array.isArray(facturee && f.lignes) ? f.lignes
       : (Array.isArray(d.lignes) ? d.lignes : []);
     if (!lignes.length) continue;
@@ -313,11 +353,12 @@ export function apprendre(etat, seulement) {
             o = { cle: cleL, ref: generique ? '' : (l.ref || ''),
               libelle: generique ? x.sorte : l.libelle, sorte: x.sorte,
               unite: l.unite || 'u', pieceId: generique ? null : (l.pieceId || null),
-              fois: new Set(), qtes: [], prix: [], achats: [], fournisseurs: new Map() };
+              fois: new Set(), quands: new Map(), qtes: [], prix: [], achats: [], fournisseurs: new Map() };
             rec.pieces.set(cleL, o);
           }
           if (o.fois.has(dossier.id)) continue;
           o.fois.add(dossier.id);
+          o.quands.set(dossier.id, quand);
           o.qtes.push(x.qte);
           if (x.prixHT > 0) o.prix.push({ prixHT: x.prixHT, grille, quand });
           if (x.prixAchat > 0) o.achats.push({ prix: x.prixAchat, quand });
@@ -371,17 +412,26 @@ function pieceDuStock(etat, o) {
 
 /**
  * Le prix d'une pièce pour CE client, et d'où il vient.
- * Le stock d'abord : c'est le prix d'aujourd'hui. Sinon ce que le garage a
- * déjà facturé, sur la même grille si possible, le plus récent d'abord.
+ *
+ * Le stock d'abord, mais seulement quand il porte un VRAI prix de vente pour
+ * cette grille : sans lui, le stock ne sait proposer que « prix d'achat +
+ * marge », ce qui n'est pas un prix qu'on a jamais demandé à personne. Il
+ * passe alors après ce que le garage a réellement facturé — sur la même
+ * grille d'abord, sur l'autre ensuite — et n'est jamais « sûr ».
  */
 function prixDe(etat, o, piece, ctx, ageMaxJours) {
   if (piece) {
-    const p = prixPiece(piece, ctx);
-    if (p > 0) return { prix: p, source: 'stock', aRevoir: false, quand: Date.now() };
+    const vente = ctx.pro ? (nombre(piece.prixVentePro) || nombre(piece.prixVente)) : nombre(piece.prixVente);
+    if (vente > 0) return { prix: prixPiece(piece, ctx), source: 'stock', aRevoir: false, quand: Date.now() };
   }
   const memeGrille = o.prix.filter(x => x.grille === ctx.grille);
   const liste = (memeGrille.length ? memeGrille : o.prix).slice().sort((a, b) => b.quand - a.quand);
-  if (!liste.length) return { prix: 0, source: 'aucun', aRevoir: true, quand: 0 };
+  if (!liste.length) {
+    const marge = piece ? prixPiece(piece, ctx) : 0;
+    return marge > 0
+      ? { prix: marge, source: 'marge', aRevoir: true, quand: 0 }
+      : { prix: 0, source: 'aucun', aRevoir: true, quand: 0 };
+  }
   const dernier = liste[0];
   const vieux = Date.now() - dernier.quand > ageMaxJours * JOUR;
   return {
@@ -390,6 +440,22 @@ function prixDe(etat, o, piece, ctx, ageMaxJours) {
     aRevoir: vieux || !memeGrille.length,
     quand: dernier.quand
   };
+}
+
+/**
+ * Ce qui reste VRAIMENT au stock : la quantité en rayon, moins ce que les
+ * dossiers ouverts y ont déjà pris sans l'avoir encore sorti. Sans cette
+ * soustraction, le même bidon d'huile était promis à trois clients, et
+ * aucun des trois devis ne le mettait au panier.
+ */
+export function stockDisponible(etat) {
+  const pris = reservations(etat);
+  const m = new Map();
+  for (const p of etat.pieces || []) {
+    if (p.archive) continue;
+    m.set(p.id, nombre(p.qte, 0) - nombre(pris.get(p.id), 0));
+  }
+  return m;
 }
 
 /** Le fournisseur le plus souvent utilisé pour cette pièce. */
@@ -409,18 +475,22 @@ function fournisseurDe(o, piece) {
  * @param {object} ctx       le contexte de prix du client
  * @param {Map}   [index]    la mémoire déjà relue, pour ne pas la relire à
  *                           chaque prestation d'un même devis
+ * @param {Map}   [stock]    ce qui reste au stock (voir stockDisponible) ; ce
+ *                           que cette prestation y prend en est déduit, pour
+ *                           que la suivante du même devis ne le reprenne pas
  * @returns {object} {
  *   prestation, ligne,                    la ligne de prestation à poser
  *   pieces: [{ ligne, confiance, source, explication, enStock, fournisseurId }],
  *   confiance, niveau, fois, explication
  * }
  */
-export function proposer(etat, vehicule, prestationId, ctx, index) {
+export function proposer(etat, vehicule, prestationId, ctx, index, stock) {
   const presta = (etat.prestations || []).find(p => p.id === prestationId) || null;
   if (!presta) return null;
   const c = ctx || contexte(etat.reglages || {});
   const regl = reglageAuto(etat);
-  const memoire = index || apprendre(etat);
+  const memoire = index || apprendre(etat, [prestationId]);
+  const dispo = stock || stockDisponible(etat);
   const cleP = 'p:' + presta.id;
   const sigs = signaturesDe(vehicule);
 
@@ -431,6 +501,16 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
   const trouvees = sigs.map(sig => memoire.get(sig.cle + '§' + cleP)).filter(x => x && x.fois.size);
   const rec = trouvees.find(x => (x.niveau === 'code' || x.niveau === 'moteur')
     && x.fois.size >= regl.seuil) || trouvees[0] || null;
+
+  /* Mais la motorisation ne dit pas tout : sous « 1.5 dCi 90 » vivent le K9K
+     608 et le K9K 612, qui ne prennent pas le même filtre. Quand la voiture
+     porte un code moteur et qu'on suit la recette de la motorisation, rien
+     n'est « sûr » — et ce que CE code a déjà reçu passe avant, sorte par
+     sorte. */
+  const aUnCode = !!codeMoteurNet(vehicule && vehicule.codeMoteur);
+  const exact = !!rec && (rec.niveau === 'code' || (rec.niveau === 'moteur' && !aUnCode));
+  const recCode = rec && rec.niveau === 'moteur' && aUnCode
+    ? trouvees.find(x => x.niveau === 'code') || null : null;
 
   /* --- la ligne de prestation elle-même ---------------------------------- */
   const auTemps = presta.type === 'mo' && nombre(presta.prixHT) === 0 && nombre(presta.temps) > 0;
@@ -475,46 +555,82 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
          côté, à un geste : le filtre à air qu'on change une vidange sur deux.
 
      Mettre le second cercle dans le devis empêcherait celui-ci d'être jamais
-     « sûr » ; l'oublier, ce serait perdre la vente. Et toujours UNE seule
-     pièce par sorte : deux filtres à huile vus chacun une fois sur deux ne
-     font pas une vidange à deux filtres. */
-  const fois = rec.fois.size;
-  const candidates = Array.from(rec.pieces.values())
-    .filter(o => o.fois.size * 2 >= fois)
-    .sort((a, b) => (b.fois.size - a.fois.size) || ((b.dernier || 0) - (a.dernier || 0)));
-  const sortesVues = new Set();
-  const retenues = [];
-  for (const o of candidates) {
-    if (o.sorte) {
-      if (sortesVues.has(o.sorte)) continue;
-      sortesVues.add(o.sorte);
-    }
-    retenues.push(o);
-  }
-  const presqueToujours = (o) => o.fois.size * 4 >= fois * 3;
+     « sûr » ; l'oublier, ce serait perdre la vente.
 
-  const exact = rec.niveau === 'code' || rec.niveau === 'moteur';
-  const traduire = (o) => {
-    const generique = rec.niveau === 'tous';
+     Et on compte par SORTE de pièce, pas par référence : un garage qui passe
+     de Purflux à Mann a changé le filtre à huile quatre fois sur quatre, même
+     si chaque marque n'en totalise que deux. Compter par référence, c'était
+     sortir le filtre du devis et le laisser « sûr » quand même. Deux
+     références de la même sorte ne sont des choix que si elles ne sont JAMAIS
+     montées ensemble : des plaquettes avant et arrière posées dans le même
+     dossier sont deux pièces, pas deux marques. */
+  const fois = rec.fois.size;
+  const generique = rec.niveau === 'tous';
+  const groupes = [];
+  const parSorte = new Map();
+  for (const o of rec.pieces.values()) {
+    if (!o.sorte) { groupes.push([o]); continue; }
+    if (!parSorte.has(o.sorte)) parSorte.set(o.sorte, []);
+    parSorte.get(o.sorte).push(o);
+  }
+  for (const refs of parSorte.values()) {
+    const sousGroupes = [];
+    for (const o of refs.slice().sort((a, b) => b.fois.size - a.fois.size)) {
+      const avec = sousGroupes.find(g => g.every(x => !Array.from(o.fois).some(id => x.fois.has(id))));
+      if (avec) avec.push(o); else sousGroupes.push([o]);
+    }
+    groupes.push(...sousGroupes);
+  }
+
+  /* La référence d'une sorte : la plus montée sur les derniers passages (un
+     changement de fournisseur se suit), à égalité la plus récente — mais une
+     huile essayée une fois ne remplace pas cinq ans d'habitude. */
+  const elire = (refs) => {
+    const passages = [];
+    for (const o of refs) for (const id of o.fois) passages.push([id, o.quands.get(id) || 0]);
+    passages.sort((a, b) => b[1] - a[1]);
+    const recents = new Set(passages.slice(0, regl.seuil).map(x => x[0]));
+    const score = (o) => Array.from(o.fois).filter(id => recents.has(id)).length;
+    return refs.slice().sort((a, b) => (score(b) - score(a)) || ((b.dernier || 0) - (a.dernier || 0)))[0];
+  };
+
+  const choisis = groupes.map(refs => {
+    const presence = new Set(refs.flatMap(o => Array.from(o.fois))).size;
+    let elue = elire(refs);
+    let surCeCode = false;
+    if (recCode && elue.sorte) {
+      const dejaVue = Array.from(recCode.pieces.values()).filter(x => x.sorte === elue.sorte)
+        .sort((a, b) => (b.dernier || 0) - (a.dernier || 0))[0];
+      if (dejaVue) { elue = dejaVue; surCeCode = true; }
+    }
+    return { elue, presence, surCeCode };
+  }).filter(x => x.presence * 2 >= fois)
+    .sort((a, b) => (b.presence - a.presence) || ((b.elue.dernier || 0) - (a.elue.dernier || 0)));
+
+  const traduire = ({ elue: o, presence, surCeCode }) => {
     const piece = generique ? null : pieceDuStock(etat, o);
     const qte = mediane(o.qtes) || 1;
     const px = generique
       ? { prix: cts(mediane(o.prix.map(x => x.prixHT))), source: 'moyenne', aRevoir: true, quand: 0 }
       : prixDe(etat, o, piece, c, regl.ageMaxJours);
+    const reste = piece ? (dispo.has(piece.id) ? dispo.get(piece.id) : nombre(piece.qte, 0)) : 0;
 
     let confiance;
     if (generique) confiance = 'a_completer';
     else if (exact && o.fois.size >= regl.seuil && !px.aRevoir && px.prix > 0) confiance = 'sur';
     else confiance = 'probable';
 
-    const vu = o.fois.size + ' fois sur ' + fois;
     const explication = generique
-      ? 'présente ' + o.fois.size + ' fois sur ' + fois + ' dans cette prestation, tous véhicules '
+      ? 'présente ' + presence + ' fois sur ' + fois + ' dans cette prestation, tous véhicules '
         + 'confondus : la référence pour ce moteur reste à trouver'
-      : (px.source === 'stock' ? 'au stock · ' : '')
-        + 'vu ' + vu + ' sur ' + rec.nom
+      : (piece && reste >= qte ? 'au stock · ' : '')
+        + 'changée ' + presence + ' fois sur ' + fois + ' sur ' + rec.nom
+        + (o.fois.size < presence && !surCeCode ? ' (celle-ci : ' + o.fois.size + ' fois)' : '')
+        + (surCeCode ? ' · celle que le moteur ' + codeMoteurNet(vehicule.codeMoteur) + ' a déjà reçue' : '')
+        + (piece && reste > 0 && reste < qte ? ' · ' + String(cts(reste)).replace('.', ',') + ' au stock seulement' : '')
         + (px.source === 'historique' && px.aRevoir ? ' · prix ancien, à revérifier' : '')
         + (px.source === 'autre_grille' ? ' · prix vu sur une autre grille' : '')
+        + (px.source === 'marge' ? ' · prix d’achat + marge, à vérifier' : '')
         + (px.source === 'aucun' ? ' · aucun prix connu' : '');
 
     return {
@@ -530,53 +646,72 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
         pieceId: piece ? piece.id : null
       },
       confiance, source: px.source, explication,
-      enStock: !!piece && nombre(piece.qte, 0) >= qte,
+      enStock: !!piece && reste >= qte,
       fournisseurId: generique ? null : fournisseurDe(o, piece),
-      frequence: o.fois.size + ' fois sur ' + fois,
+      frequence: presence + ' fois sur ' + fois,
       /* De quoi désigner cette pièce-là sans ambiguïté — l'écran dit « je
          prends aussi celle-ci », l'action la retrouve. */
       cle: presta.id + '§' + o.cle
     };
   };
-  const pieces = retenues.filter(presqueToujours).map(traduire);
-  const suggestions = retenues.filter(o => !presqueToujours(o)).map(traduire);
+  const presqueToujours = (x) => x.presence * 4 >= fois * 3;
+  const pieces = choisis.filter(presqueToujours).map(traduire);
+  const suggestions = choisis.filter(x => !presqueToujours(x)).map(traduire);
+
+  /* Ce que les pièces du devis prennent au stock n'est plus disponible pour
+     la prestation suivante du même devis. */
+  for (const p of pieces) {
+    if (p.enStock && p.ligne.pieceId) dispo.set(p.ligne.pieceId, (dispo.get(p.ligne.pieceId) || 0) - p.ligne.qte);
+  }
 
   /* --- ce que l'outil dit de l'ensemble ---------------------------------- */
-  let confiance = exact && fois >= regl.seuil ? 'sur' : (rec.niveau === 'tous' ? 'a_completer' : 'probable');
+  let confiance = exact && fois >= regl.seuil ? 'sur' : (generique ? 'a_completer' : 'probable');
   for (const p of pieces) confiance = pire(confiance, p.confiance);
   if (!pieces.length && rec.niveau === 'tous') confiance = 'a_completer';
 
   return {
     prestation: presta, ligne, pieces, suggestions, confiance, niveau: rec.niveau, fois,
-    explication: (rec.niveau === 'tous'
+    explication: (generique
       ? 'Jamais faite sur ce moteur : l’outil sait quelles pièces il faut, pas lesquelles.'
-      : 'Faite ' + fois + ' fois sur ' + rec.nom + '.'),
+      : 'Faite ' + fois + ' fois sur ' + rec.nom + '.'
+        + (rec.niveau === 'moteur' && aUnCode ? ' Ce code moteur-ci n’y suffit pas encore : à relire.' : '')),
     explicationTemps
   };
 }
 
 /**
  * Le devis entier pour un véhicule et une liste de prestations.
- * @param {Map} [index] la mémoire déjà relue (voir apprendre)
- * @returns {object} { blocs:[proposer(...)], confiance, aCompleter, aRelire }
+ * @param {Map}      [index] la mémoire déjà relue (voir apprendre)
+ * @param {Iterable} [avec]  les clés des pièces « souvent ajoutées » qu'on prend
+ *                           aussi : elles entrent dans la confiance du devis,
+ *                           sinon un filtre au prix périmé, coché à côté,
+ *                           partait sous un bandeau « tout est sûr »
+ * @returns {object} { blocs:[proposer(...)], confiance, aCompleter, aRelire, prises }
  */
-export function devisExpress(etat, vehicule, prestationIds, ctx, index) {
+export function devisExpress(etat, vehicule, prestationIds, ctx, index, avec) {
   /* L'écran relit la mémoire quand on change de prestations, et la repasse à
      chaque frappe : la reconstruire à chaque lettre du code moteur relirait
      l'historique pour rien. */
   const memoire = index || apprendre(etat, prestationIds || []);
+  const stock = stockDisponible(etat);
   const blocs = (prestationIds || [])
-    .map(id => proposer(etat, vehicule, id, ctx, memoire))
+    .map(id => proposer(etat, vehicule, id, ctx, memoire, stock))
     .filter(Boolean);
+  const choisies = new Set(avec || []);
+  const prises = blocs.flatMap(b => b.pieces.concat(b.suggestions.filter(x => choisies.has(x.cle))));
   let confiance = blocs.length ? 'sur' : 'a_completer';
   for (const b of blocs) confiance = pire(confiance, b.confiance);
-  const lignes = blocs.flatMap(b => b.pieces);
+  for (const p of prises) confiance = pire(confiance, p.confiance);
   return {
     blocs,
     confiance,
-    aCompleter: lignes.filter(p => p.confiance === 'a_completer').length
+    prises,
+    aCompleter: prises.filter(p => p.confiance === 'a_completer').length
       + blocs.filter(b => !b.niveau).length,
-    aRelire: lignes.filter(p => p.confiance === 'probable').length
+    /* Une prestation « à relire » sans pièce compte pour une ligne : sinon le
+       bandeau dirait « 0 ligne à relire » sous une pastille orange. */
+    aRelire: prises.filter(p => p.confiance === 'probable').length
+      + blocs.filter(b => b.confiance === 'probable' && !b.pieces.some(p => p.confiance === 'probable')).length
   };
 }
 
@@ -594,6 +729,10 @@ export function devisExpress(etat, vehicule, prestationIds, ctx, index) {
  */
 export function piecesHabituelles(etat, dossier, ctx, index) {
   if (!dossier || !Array.isArray(dossier.lignes)) return [];
+  /* Une facture existe : ce qu'on ajouterait au dossier n'irait plus sur
+     elle (elle en a recopié les lignes une fois pour toutes), et finirait
+     commandé sans être jamais facturé. */
+  if (dossier.factureId) return [];
   const vehicule = (etat.vehicules || []).find(v => v.id === dossier.vehiculeId) || null;
   if (!vehicule) return [];
   const actives = (etat.prestations || []);
@@ -625,12 +764,37 @@ export function piecesHabituelles(etat, dossier, ctx, index) {
   }
   if (!orphelines.length) return [];
 
+  /* Ce que le dossier porte déjà, où que ce soit : l'éditeur ajoute les
+     pièces en bas du tableau, si bien qu'une huile tapée après les
+     plaquettes semble appartenir aux plaquettes. Une référence déjà là n'est
+     jamais reproposée ; une sorte déjà là non plus, sauf si sa ligne est
+     explicitement rattachée à une AUTRE prestation. */
+  const refsLa = new Set();
+  const sortesLa = new Map();          // sorte → ids des prestations qu'elle sert, ou null si libre
+  for (const l of lignes) {
+    if (!l || l.type !== 'piece') continue;
+    if (net(l.ref)) refsLa.add(net(l.ref));
+    const sorte = sorteDe(l.libelle);
+    if (!sorte) continue;
+    if (!sortesLa.has(sorte)) sortesLa.set(sorte, new Set());
+    sortesLa.get(sorte).add(l.pour || null);
+  }
+  const dejaLa = (x, prestationLigneId) => {
+    if (net(x.ligne.ref) && refsLa.has(net(x.ligne.ref))) return true;
+    const sorte = sorteDe(String(x.ligne.libelle || '').replace(A_TROUVER, ''));
+    const pour = sorte ? sortesLa.get(sorte) : null;
+    return !!pour && (pour.has(null) || pour.has(prestationLigneId));
+  };
+
   const memoire = index || apprendre(etat, vues);
   const c = ctx || contexte(etat.reglages || {});
+  const stock = stockDisponible(etat);
   const sortie = [];
   for (const { l, k } of orphelines) {
-    const proposition = proposer(etat, vehicule, k.slice(2), c, memoire);
+    const proposition = proposer(etat, vehicule, k.slice(2), c, memoire, stock);
     if (!proposition || !proposition.niveau) continue;
+    proposition.pieces = proposition.pieces.filter(x => !dejaLa(x, l.id));
+    proposition.suggestions = proposition.suggestions.filter(x => !dejaLa(x, l.id));
     if (!proposition.pieces.length && !proposition.suggestions.length) continue;
     sortie.push({ ligne: l, proposition });
   }

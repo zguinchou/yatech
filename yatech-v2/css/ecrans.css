@@ -1630,3 +1630,4 @@ table.grille tbody tr.factures-retard:hover { background: var(--danger-voile); }
 .dossier-habituelles__piece { padding: var(--e-2) 0; border-top: 1px solid var(--trait-fin); align-items: flex-start; }
 label.dossier-habituelles__piece { cursor: pointer; }
 .ligne__auto { margin-right: var(--e-2); vertical-align: middle; }
+button.ligne__auto { cursor: pointer; border: 0; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font: inherit; }

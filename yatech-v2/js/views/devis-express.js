@@ -258,7 +258,9 @@ export function peindre(ctx) {
       return;
     }
     const prix = prixDuClient();
-    plan = devisExpress(e, v, choisies, prix, memoireDe(choisies));
+    /* Ce qu'on a coché à côté entre dans la confiance : un filtre au prix
+       périmé ne part pas sous un bandeau « tout est sûr ». */
+    plan = devisExpress(e, v, choisies, prix, memoireDe(choisies), Array.from(avec));
 
     const lignes = [];
     for (const b of plan.blocs) {
@@ -322,7 +324,7 @@ export function peindre(ctx) {
       h('div.grandit', [
         h('div.rang-s.dx-ligne__tete', [
           h('span.gras.coupe', l.libelle),
-          choix ? null : pastille(p.confiance),
+          choix && !avec.has(p.cle) ? null : pastille(p.confiance),
           ou
         ]),
         h('div.minus.faible', [
@@ -422,7 +424,7 @@ export function peindre(ctx) {
     if (!r) { message('Rien n’a été créé : il manque la plaque ou une prestation.', { ton: 'alerte' }); return; }
 
     const panier = r.dossier.lignes.filter(l => l.commande === 'a_commander').length;
-    const fin = panier ? ' · ' + pluriel(panier, 'pièce') + ' au panier' : '';
+    const fin = panier ? ' · ' + pluriel(panier, 'pièce') + ' au panier, en attente du oui du client' : '';
     if (r.devis) {
       message('Devis ' + r.devis.numero + ' prêt à envoyer' + fin, { ton: 'ok' });
       location.hash = '#/devis/' + r.devis.id;

@@ -118,6 +118,11 @@ try {
   await page.waitForTimeout(300);
   const apres = await ttc();
   b.dit(apres > avant, 'prendre le filtre à air fait monter le total', avant + ' → ' + apres);
+  /* Le filtre à air n'a été changé que deux fois sur ce moteur : le prendre
+     rend le devis « à relire », et sa pastille le dit. */
+  b.dit(await page.locator('#app .bandeau--alerte').count() > 0 && await page.locator('#app .bandeau--ok').count() === 0,
+    'la pièce prise à côté entre dans la confiance : le bandeau passe à « à relire »');
+  b.dit(await page.locator('#app .dx-ligne--choix .pastille').count() > 0, 'et elle porte sa pastille');
   b.dit(await debordement() <= 1, 'toujours rien qui déborde, devis affiché');
 
   const boutonsSur = await page.locator('#app .dx-actions button').allInnerTexts();
@@ -222,6 +227,19 @@ try {
   await page.waitForTimeout(250);
   b.dit(await page.locator('#app .ligne__auto').count() === aRelire - 1,
     'toucher la ligne la tient pour relue : sa pastille s’en va');
+  if (aRelire > 1) {
+    await page.locator('#app button.ligne__auto').first().click();
+    await page.waitForTimeout(400);
+    const restantes = await page.evaluate(async (id) => {
+      const { S } = await import('/js/core/store.js');
+      return S.etat.dossiers.find(x => x.id === id).lignes.filter(l => l.auto && l.auto !== 'sur').length;
+    }, relu.dossier.id);
+    b.dit(restantes === aRelire - 2, 'une ligne juste se marque relue d’un toucher sur sa pastille, et c’est enregistré',
+      String(restantes));
+  }
+  const tete = await texte();
+  b.dit(/demande de prix/i.test(tete) && /demandé aujourd’hui/.test(tete),
+    'le dossier dit que c’est une demande de prix, pas une voiture au garage');
 
   /* ======================================================================
      LA FICHE DOSSIER, MÊME SANS PASSER PAR LE DEVIS EXPRESS

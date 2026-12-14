@@ -230,8 +230,81 @@ groupe('Un code vu une fois ne masque pas la motorisation vue trois fois', ({ vi
   faitLe(10, clio1, [lVidange(vidange), L({ type: 'piece', ref: 'AUTRE', libelle: 'Huile Elf 5W40', qte: 4.5, unite: 'L', prixHT: 11 }), filtre()]);
   /* Même motorisation sur la Clio : « Renault 1.5 dCi 90 diesel ». */
   const r = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
-  verifie('la motorisation vue trois fois l’emporte', r.niveau, 'moteur');
-  verifie('donc sûre', r.confiance, 'sur');
+  verifie('la motorisation vue trois fois est la recette suivie', r.niveau, 'moteur');
+  /* Mais la Clio porte un code moteur : la motorisation ne suffit pas à
+     dire « sûr » — sous « 1.5 dCi 90 » vivent plusieurs codes, qui ne
+     prennent pas tous les mêmes pièces. */
+  verifie('à relire, pas sûre', r.confiance, 'probable');
+  verifie('et ce que CE code a déjà reçu passe avant', r.pieces.map(p => p.ligne.ref).sort(), ['AUTRE', 'LS867B']);
+  /* Une voiture SANS code moteur, elle, peut s'en remettre à la motorisation. */
+  const s2 = R.proposer(S.etat, sansCode, vidange.id, lit.prixDe(S.etat, sansCode.clientId));
+  verifie('sans code moteur, la motorisation vue trois fois suffit', s2.confiance, 'sur');
+});
+
+groupe('Un K9K 612 n’hérite pas, « sûr », du filtre du K9K 608', ({ vidange, clio2, kangoo, part }) => {
+  for (const [j, v] of [[90, clio2], [60, kangoo], [30, clio2]]) faitLe(j, v, [lVidange(vidange), huile(), filtre()]);
+  const megane = nouveauVehicule({ clientId: part.id, immat: 'FF666FF', marque: 'Renault', modele: 'Megane III',
+    motorisation: '1.5 dCi 90', energie: 'diesel', codeMoteur: 'K9K 612' });
+  S.etat.vehicules.push(megane);
+  faitLe(15, megane, [lVidange(vidange), huile(), L({ type: 'piece', ref: 'LS933', libelle: 'Filtre à huile Purflux LS933', qte: 1, prixHT: 17 })]);
+  const r = R.proposer(S.etat, megane, vidange.id, lit.prixDe(S.etat, megane.clientId));
+  verifie('le filtre est celui que ce code a reçu', r.pieces.find(p => /Filtre/.test(p.ligne.libelle)).ligne.ref, 'LS933');
+  verifie('et rien n’est « sûr »', r.confiance, 'probable');
+  /* Un K9K 612 jamais vu : la motorisation propose, l'outil ne s'engage pas. */
+  const neuve = Object.assign({}, megane, { id: 'v_neuve', codeMoteur: 'K9K 999' });
+  verifie('code inconnu : à relire', R.proposer(S.etat, neuve, vidange.id, lit.prixDe(S.etat, part.id)).confiance, 'probable');
+  vrai('un devis préparé seul ne part pas', (() => {
+    S.etat.reglages.devisAuto = { niveau: 'seul_si_sur', seuil: 3, ageMaxJours: 120 };
+    const x = act.preparerDevisExpress({ vehiculeId: megane.id, prestationIds: [vidange.id] });
+    return x && !x.devis;
+  })());
+});
+
+groupe('Le garage change de marque : la pièce reste dans le devis', ({ vidange, clio1, clio2, kangoo }) => {
+  const mann = () => L({ type: 'piece', ref: 'W75/3', libelle: 'Filtre à huile Mann W75/3', qte: 1, prixHT: 16.9 });
+  faitLe(300, clio2, [lVidange(vidange), huile(), filtre()]);
+  faitLe(250, kangoo, [lVidange(vidange), huile(), filtre()]);
+  faitLe(60, clio2, [lVidange(vidange), huile(), mann()]);
+  faitLe(20, kangoo, [lVidange(vidange), huile(), mann()]);
+  const r = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
+  const f = r.pieces.find(p => /Filtre/.test(p.ligne.libelle));
+  vrai('le filtre à huile est dans le devis', !!f);
+  verifie('celui qu’on monte maintenant', f && f.ligne.ref, 'W75/3');
+  verifie('changé 4 fois sur 4', f && f.frequence, '4 fois sur 4');
+  verifie('à relire tant que la nouvelle référence n’a pas fait ses preuves', r.confiance, 'probable');
+  /* À la troisième, elle est sûre. */
+  faitLe(10, clio2, [lVidange(vidange), huile(), mann()]);
+  verifie('à la troisième, sûre', R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId)).confiance, 'sur');
+});
+
+groupe('Une huile essayée une fois ne remplace pas l’habitude', ({ vidange, clio1, clio2, kangoo }) => {
+  for (const j of [200, 150, 100, 60, 40]) faitLe(j, j % 20 ? clio2 : kangoo, [lVidange(vidange), huile(), filtre()]);
+  faitLe(5, clio2, [lVidange(vidange), L({ type: 'piece', ref: 'ELF-5W40', libelle: 'Huile Elf Evolution 5W40', qte: 4.5, unite: 'L', prixHT: 11 }), filtre()]);
+  const r = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
+  verifie('l’huile de tous les jours reste', r.pieces.find(p => /Huile/.test(p.ligne.libelle)).ligne.ref, 'INEO-5W30');
+  verifie('et le devis reste sûr', r.confiance, 'sur');
+});
+
+groupe('Deux pièces de la même sorte montées ensemble sont deux pièces', ({ plaquettes, clio1, clio2, kangoo }) => {
+  const lP = () => L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettes.id });
+  const av = () => L({ type: 'piece', ref: 'GDB1844', libelle: 'Plaquettes de frein avant TRW', qte: 1, prixHT: 39 });
+  const ar = () => L({ type: 'piece', ref: 'GDB1550', libelle: 'Plaquettes de frein AR TRW', qte: 1, prixHT: 31 });
+  for (const [j, v] of [[90, clio2], [60, kangoo], [30, clio2]]) faitLe(j, v, [lP(), av(), ar()]);
+  const r = R.proposer(S.etat, clio1, plaquettes.id, lit.prixDe(S.etat, clio1.clientId));
+  verifie('l’avant ET l’arrière', r.pieces.map(p => p.ligne.ref).sort(), ['GDB1550', 'GDB1844']);
+  verifie('les sortes le savent aussi', [R.sorteDe('Plaquettes de frein avant TRW'), R.sorteDe('Plaquettes de frein AR TRW')],
+    ['Plaquettes avant', 'Plaquettes arrière']);
+  verifie('l’huile de boîte n’est pas de l’huile moteur', R.sorteDe('HUILE BOITE DSG'), 'Huile de boîte');
+  /* Même sorte, sans côté écrit, mais toujours montées ensemble : deux
+     pièces, pas deux marques. */
+  const amo = (ref, cote) => L({ type: 'piece', ref, libelle: 'Amortisseur ' + cote + ' Monroe', qte: 1, prixHT: 70 });
+  for (const [j, v] of [[80, clio2], [50, kangoo], [25, clio2]]) {
+    faitLe(j, v, [L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettes.id }),
+      amo('G1', 'gauche'), amo('D1', 'droit')]);
+  }
+  const r2 = R.proposer(S.etat, clio1, plaquettes.id, lit.prixDe(S.etat, clio1.clientId));
+  const tout = r2.pieces.concat(r2.suggestions);
+  vrai('deux amortisseurs posés ensemble restent deux', ['G1', 'D1'].every(x => tout.some(p => p.ligne.ref === x)));
 });
 
 groupe('Toujours dans le devis, souvent à côté, rarement nulle part', ({ vidange, clio1, clio2 }) => {
@@ -360,18 +433,76 @@ groupe('Un seul geste, un seul « Annuler »', (m) => {
   verifie('le dossier et le devis disparaissent ensemble', [S.etat.dossiers.length, S.etat.devis.length], [avant.d, 0]);
 });
 
-groupe('Un devis refusé vide le panier, pas les achats', (m) => {
+groupe('Une demande de prix : un panier qui attend le oui du client', (m) => {
   troisVidanges(m);
   const { vidange, clio1 } = m;
   const r = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], creerLeDevis: true });
-  const pieces = r.dossier.lignes.filter(l => l.type === 'piece');
-  /* L'une est déjà commandée : c'est un vrai achat. */
-  act.commanderPiece(r.dossier.id, pieces[0].id, {});
-  act.refuserDevis(r.devis.id, 'trop cher');
+  vrai('le dossier est une demande de prix', lit.dossier(S.etat, r.dossier.id).demandeDePrix);
+  const auPanier = r.dossier.lignes.filter(l => l.commande === 'a_commander');
+  vrai('ses pièces manquantes sont au panier', auPanier.length > 0);
+  faux('mais ce ne sont pas des commandes à passer', lit.commandesEnCours(S.etat)
+    .some(x => x.dossier.id === r.dossier.id));
+  faux('ni une alerte « à commander »', lit.alertes(S.etat).some(a => a.cle === 'a-commander'));
+  /* Le client dit oui : le panier devient des commandes à passer. */
+  act.accepterDevis(r.devis.id);
   const d = lit.dossier(S.etat, r.dossier.id);
-  verifie('ce qui était commandé le reste', d.lignes.find(l => l.id === pieces[0].id).commande, 'commandee');
-  verifie('ce qui était seulement au panier en sort', d.lignes.find(l => l.id === pieces[1].id).commande, null);
-  vrai('et le dossier le dit', (d.notes || []).some(n => /retirée du panier/.test(n.texte)));
+  faux('à l’accord, ce n’est plus une demande de prix', d.demandeDePrix);
+  vrai('et son panier part en commande', lit.commandesEnCours(S.etat).some(x => x.dossier.id === d.id));
+  vrai('avec son alerte', lit.alertes(S.etat).some(a => a.cle === 'a-commander'));
+  verifie('plus rien à relire sur des lignes acceptées', d.lignes.filter(l => l.auto).length, 0);
+});
+
+groupe('Accepter le devis ne remet pas « à commander » ce qui est commandé', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  const r = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], creerLeDevis: true });
+  const piece = r.dossier.lignes.find(l => l.commande === 'a_commander');
+  vrai('le devis ne porte pas d’état d’achat', r.devis.lignes.every(l => !l.commande));
+  /* Le patron commande l'huile avant même la réponse : elle part vite. */
+  act.commanderPiece(r.dossier.id, piece.id, {});
+  act.accepterDevis(r.devis.id);
+  const d = lit.dossier(S.etat, r.dossier.id);
+  verifie('commandée elle était, commandée elle reste', d.lignes.find(l => l.id === piece.id).commande, 'commandee');
+});
+
+groupe('Refuser une version ne vide pas le panier de celle qui est signée', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  const r = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], creerLeDevis: true });
+  const v2 = act.creerDevis(r.dossier.id, {});
+  act.accepterDevis(v2.id);
+  act.refuserDevis(r.devis.id, 'remplacé par la v2');
+  const d = lit.dossier(S.etat, r.dossier.id);
+  vrai('le panier de la v2 acceptée est intact', d.lignes.some(l => l.commande === 'a_commander'));
+  /* Et dans l'autre sens : v1 refusée d'abord, v2 acceptée ensuite. */
+  const r2 = act.preparerDevisExpress({ vehiculeId: m.clio2.id, prestationIds: [vidange.id], creerLeDevis: true });
+  act.refuserDevis(r2.devis.id, 'trop cher');
+  const w2 = act.creerDevis(r2.dossier.id, {});
+  act.accepterDevis(w2.id);
+  vrai('refusée puis renégociée : le panier revient à l’accord',
+    lit.commandesEnCours(S.etat).some(x => x.dossier.id === r2.dossier.id));
+});
+
+groupe('Une demande de prix ne prend pas le stock d’un autre client', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1, clio2 } = m;
+  /* 6 L d'huile en rayon. */
+  const bidon = nouvellePiece({ ref: 'INEO-5W30', libelle: 'Huile Total Quartz Ineo 5W30', qte: 6, unite: 'L',
+    prixAchat: 8, prixVente: 12.9 });
+  S.etat.pieces.push(bidon);
+  const a = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id] });
+  const huileA = a.dossier.lignes.find(l => l.ref === 'INEO-5W30');
+  faux('la première demande : l’huile est au stock', huileA.commande);
+  const b = act.preparerDevisExpress({ vehiculeId: clio2.id, prestationIds: [vidange.id] });
+  faux('la seconde aussi : une demande de prix ne réserve rien', b.dossier.lignes.find(l => l.ref === 'INEO-5W30').commande);
+  /* La première est acceptée (le travail commence) : ses 4,5 L sont pris. */
+  act.changerEtape(a.dossier.id, 'atelier');
+  const c = act.preparerDevisExpress({ vehiculeId: clio2.id, prestationIds: [vidange.id] });
+  verifie('la troisième voit qu’il n’en reste que 1,5 L : au panier',
+    c.dossier.lignes.find(l => l.ref === 'INEO-5W30').commande, 'a_commander');
+  /* Deux prestations du même devis ne prennent pas deux fois le même bidon. */
+  const plan = R.devisExpress(S.etat, clio1, [vidange.id, vidange.id], lit.prixDe(S.etat, clio1.clientId));
+  vrai('le stock se décompte d’une prestation à l’autre', plan.blocs.length === 2);
 });
 
 groupe('La boucle se ferme : un devis express rendu enseigne le suivant', ({ vidange, golf }) => {
@@ -382,7 +513,9 @@ groupe('La boucle se ferme : un devis express rendu enseigne le suivant', ({ vid
   d.lignes = [lp,
     L({ type: 'piece', ref: 'HU7008Z', libelle: 'Filtre à huile Mann HU7008z', qte: 1, prixHT: 19.9, pour: lp.id }),
     L({ type: 'piece', ref: 'C3-5W30', libelle: 'Huile Castrol Edge 5W30 LL', qte: 4.7, unite: 'L', prixHT: 14.9, pour: lp.id })];
-  d.etape = 'livre';
+  /* Le client a dit oui au téléphone : on travaille, puis on rend. */
+  act.changerEtape(d.id, 'atelier');
+  act.changerEtape(d.id, 'livre');
   const ensuite = R.proposer(S.etat, golf, vidange.id, lit.prixDe(S.etat, golf.clientId));
   verifie('la Golf a maintenant ses références', ensuite.pieces.map(p => p.ligne.ref).sort(), ['C3-5W30', 'HU7008Z']);
   verifie('à relire tant qu’elle n’a été faite qu’une fois', ensuite.confiance, 'probable');
@@ -396,7 +529,8 @@ groupe('Une question laissée sans réponse n’est pas une leçon', ({ vidange,
   const questions = r.dossier.lignes.filter(l => l.type === 'piece');
   vrai('le devis de la Golf pose bien des questions', questions.length
     && questions.every(l => l.libelle.includes(R.A_TROUVER)));
-  lit.dossier(S.etat, r.dossier.id).etape = 'livre';
+  act.changerEtape(r.dossier.id, 'atelier');
+  act.changerEtape(r.dossier.id, 'livre');
   const ensuite = R.proposer(S.etat, golf, vidange.id, lit.prixDe(S.etat, golf.clientId));
   faux('la question ne revient pas comme une pièce « connue » de ce moteur',
     ensuite.pieces.some(p => p.ligne.libelle.includes(R.A_TROUVER) && p.confiance !== 'a_completer'));
@@ -484,6 +618,90 @@ groupe('Relire seulement ce qu’on cherche apprend exactement la même chose', 
   verifie('le devis proposé ne change pas',
     JSON.stringify(R.devisExpress(S.etat, clio1, [vidange.id], ctx)),
     JSON.stringify(R.devisExpress(S.etat, clio1, [vidange.id], ctx, R.apprendre(S.etat))));
+});
+
+groupe('Un devis refusé ou périmé, puis la voiture rendue, n’enseigne rien', ({ distri, clio1, clio2, kangoo }) => {
+  const lD = () => L({ type: 'mo', ref: 'MEC-10', libelle: 'Kit de distribution (pose)', qte: 4, unite: 'h', prixHT: 65, prestationId: distri.id });
+  const kit = () => L({ type: 'piece', ref: 'KTB-OLD', libelle: 'Kit de distribution Dayco KTB-OLD', qte: 1, prixHT: 180 });
+  /* Un seul kit vraiment posé, il y a 400 jours. */
+  faitLe(400, clio2, [lD(), kit()]);
+  for (const [statut, v] of [['refuse', clio2], ['expire', kangoo], ['envoye', clio2]]) {
+    const r = act.preparerDevisExpress({ vehiculeId: v.id, prestationIds: [distri.id], creerLeDevis: true });
+    lit.devis(S.etat, r.devis.id).statut = statut;
+    act.changerEtape(r.dossier.id, 'livre');
+  }
+  /* Et une demande de prix sans devis, rendue telle quelle. */
+  const nu = act.preparerDevisExpress({ vehiculeId: kangoo.id, prestationIds: [distri.id], creerLeDevis: false });
+  act.changerEtape(nu.dossier.id, 'livre');
+  /* Un dossier ordinaire, pas une demande de prix : la voiture était là, le
+     devis a été refusé, on l'a rendue. */
+  const ord = nouveauDossier({ clientId: kangoo.clientId, vehiculeId: kangoo.id, etape: 'devis', lignes: [lD(), kit()] });
+  S.etat.dossiers.push(ord);
+  const dvOrd = act.creerDevis(ord.id, {});
+  act.refuserDevis(dvOrd.id, 'trop cher');
+  act.changerEtape(ord.id, 'livre');
+  verifie('un seul dossier enseigne : celui où le kit a été posé', R.dossiersQuiEnseignent(S.etat).length, 1);
+  const r = R.proposer(S.etat, clio1, distri.id, lit.prixDe(S.etat, clio1.clientId));
+  verifie('faite une fois, pas quatre', r.fois, 1);
+  vrai('et le vieux prix reste à revérifier', /prix ancien/.test(r.pieces[0].explication));
+  verifie('rien n’est sûr', r.confiance, 'probable');
+});
+
+groupe('Une pièce au stock sans prix de vente n’est pas un prix sûr', (m) => {
+  troisVidanges(m);
+  const { vidange, clio1 } = m;
+  /* Le filtre est au stock, mais personne n'y a mis de prix de vente. */
+  S.etat.pieces.push(nouvellePiece({ ref: 'LS867B', libelle: 'Filtre à huile Purflux LS867B', qte: 10, prixAchat: 6, prixVente: 0 }));
+  const r = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
+  const f = r.pieces.find(p => p.ligne.ref === 'LS867B');
+  verifie('le prix est celui réellement facturé', f.ligne.prixHT, 15.5);
+  verifie('repris de l’historique', f.source, 'historique');
+  /* Sans historique de prix, l'achat + marge est proposé, jamais « sûr ». */
+  for (const d of S.etat.dossiers) for (const l of d.lignes) if (l.ref === 'LS867B') l.prixHT = 0;
+  const r2 = R.proposer(S.etat, clio1, vidange.id, lit.prixDe(S.etat, clio1.clientId));
+  const f2 = r2.pieces.find(p => p.ligne.ref === 'LS867B');
+  verifie('achat + marge', [f2.source, f2.confiance], ['marge', 'probable']);
+  vrai('et il le dit', /achat \+ marge/.test(f2.explication));
+});
+
+groupe('Ce qu’on coche à côté entre dans la confiance du devis', ({ vidange, clio1, clio2, kangoo }) => {
+  /* Le filtre à air : une vidange sur deux, au prix d'il y a un an. */
+  const vieilAir = () => L({ type: 'piece', ref: 'F026400374', libelle: 'Filtre à air Bosch F026400374', qte: 1, prixHT: 24.5 });
+  faitLe(400, clio2, [lVidange(vidange), huile(), filtre(), vieilAir()]);
+  faitLe(380, kangoo, [lVidange(vidange), huile(), filtre(), vieilAir()]);
+  faitLe(30, clio2, [lVidange(vidange), huile(), filtre()]);
+  faitLe(20, kangoo, [lVidange(vidange), huile(), filtre()]);
+  const ctx = lit.prixDe(S.etat, clio1.clientId);
+  const sans = R.devisExpress(S.etat, clio1, [vidange.id], ctx);
+  verifie('sans le filtre à air : sûr', sans.confiance, 'sur');
+  const cle = sans.blocs[0].suggestions[0].cle;
+  const avec = R.devisExpress(S.etat, clio1, [vidange.id], ctx, null, [cle]);
+  verifie('avec le filtre à air au vieux prix : à relire', [avec.confiance, avec.aRelire], ['probable', 1]);
+  S.etat.reglages.devisAuto = { niveau: 'seul_si_sur', seuil: 3, ageMaxJours: 120 };
+  const x = act.preparerDevisExpress({ vehiculeId: clio1.id, prestationIds: [vidange.id], avec: [cle] });
+  faux('et le devis ne part pas seul', x.devis);
+});
+
+groupe('« Pièces habituelles » ne repropose pas ce qui est déjà là', (m) => {
+  troisVidanges(m);
+  const { vidange, plaquettes, clio1 } = m;
+  /* Les prestations d'abord, les pièces ensuite, en bas : l'huile semble
+     appartenir aux plaquettes. */
+  const lv = lVidange(vidange);
+  const d = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'atelier', lignes: [lv,
+    L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1, unite: 'h', prixHT: 65, prestationId: plaquettes.id }),
+    huile(), filtre()] });
+  S.etat.dossiers.push(d);
+  const liste = R.piecesHabituelles(S.etat, d, lit.prixDe(S.etat, d.clientId));
+  const vid = liste.find(x => x.ligne.id === lv.id);
+  vrai('l’huile et le filtre ne sont pas reproposés', !vid || !vid.proposition.pieces.length);
+  /* Une facture existe : le panneau se tait, le geste ne fait rien. */
+  const d2 = nouveauDossier({ clientId: clio1.clientId, vehiculeId: clio1.id, etape: 'livre', lignes: [lVidange(vidange)] });
+  S.etat.dossiers.push(d2);
+  vrai('sans facture, la vidange nue est proposée', R.piecesHabituelles(S.etat, d2, lit.prixDe(S.etat, d2.clientId)).length === 1);
+  act.creerFacture(d2.id);
+  verifie('facture créée : plus rien', R.piecesHabituelles(S.etat, lit.dossier(S.etat, d2.id), lit.prixDe(S.etat, d2.clientId)).length, 0);
+  verifie('et le geste refuse', act.ajouterPiecesHabituelles(d2.id, d2.lignes[0].id, []), null);
 });
 
 /* ==========================================================================

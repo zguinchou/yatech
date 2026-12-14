@@ -125,6 +125,9 @@ function ficheTete(e, d, ctx, refaireTout) {
         pastilleEtape(d.etape),
         pastilleNature(d.nature),
         pastillePriorite(d.priorite),
+        d.demandeDePrix ? h('span.pastille.pastille--info', {
+          title: 'Né d’un devis express : le client n’a pas encore dit oui.'
+        }, 'demande de prix') : null,
         d.archive ? h('span.pastille', 'archivé') : null
       ]),
       h('h1', lit.titreDossier(e, d)),
@@ -140,7 +143,11 @@ function ficheTete(e, d, ctx, refaireTout) {
         c ? lienMail(c.email) : null,
         h('span.rang-s', [
           icone('horloge', { taille: 14 }),
-          h('span', jours === 0 ? 'entré aujourd’hui' : 'ici depuis ' + pluriel(jours, 'jour'))
+          /* Une demande de prix n'a pas de voiture au garage : « ici depuis »
+             serait faux. */
+          h('span', d.demandeDePrix
+            ? (jours === 0 ? 'demandé aujourd’hui' : 'demandé il y a ' + pluriel(jours, 'jour'))
+            : (jours === 0 ? 'entré aujourd’hui' : 'ici depuis ' + pluriel(jours, 'jour')))
         ]),
         d.place ? h('span.rang-s', [
           icone('parc', { taille: 14 }), h('span', 'place ' + d.place)
@@ -874,6 +881,12 @@ function panneauCommandes(e, d, refaire) {
     ]),
 
     h('div.panneau__corps.pile', [
+      d.demandeDePrix && suivies.some(l => l.commande === 'a_commander')
+        ? h('div.bandeau', [icone('info'), h('span',
+            'Demande de prix : ce panier attend le oui du client. Il ne compte pas dans les '
+            + 'commandes à passer ni dans le stock réservé tant que le devis n’est pas accepté '
+            + 'ou que le travail n’a pas commencé.')])
+        : null,
       suivies.length
         ? h('div.pile-s', suivies.map(l => ligneCommande(e, d, l, refaire)))
         : h('div.petit.faible',

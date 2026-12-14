@@ -563,6 +563,11 @@ export function nouveauDossier(champs) {
     notes: [],               // [{ id, quand, qui, texte }]
     devisIds: [],
     factureId: null,
+    /* Né d'un devis express, le client n'a encore rien accepté : ses pièces
+       sont au panier mais ne sont pas des commandes à passer, il ne prend
+       pas de stock, et il n'apprend rien à l'outil. Tombe à l'accord du
+       client, ou dès que le travail commence. */
+    demandeDePrix: false,
     archive: false,
     cree: Date.now(),
     maj: Date.now()
@@ -1049,6 +1054,7 @@ export function normaliser(e) {
     if (!Array.isArray(d.devisIds)) d.devisIds = [];
     if (typeof d.remiseGlobale !== 'number') d.remiseGlobale = 0;
     if (typeof d.archive !== 'boolean') d.archive = false;
+    if (typeof d.demandeDePrix !== 'boolean') d.demandeDePrix = false;
     d.lignes.forEach(l => normaliserLigne(l));
     /* Une place occupée par un dossier rendu n'a plus lieu d'être : le
        véhicule est parti, la place est libre. */
