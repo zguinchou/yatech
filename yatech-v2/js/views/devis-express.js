@@ -24,7 +24,7 @@ import * as act from '../domain/actions.js';
 import { totaux, contexte } from '../domain/calculs.js';
 import { nouvelleLigne, codeMoteurNet, CONFIANCES } from '../domain/schema.js';
 import {
-  apprendre, devisExpress, reglageAuto, prestationsFrequentes, ceQueJeSais
+  apprendre, devisExpress, reglageAuto, prestationsFrequentes
 } from '../domain/recettes.js';
 import { enTete, champ, grilleChamps, plaque, choixClient, blocTotaux } from '../ui/widgets.js';
 
@@ -46,9 +46,16 @@ export function peindre(ctx) {
   const q = ctx.query || {};
   const regl = reglageAuto(e);
 
-  /* La mémoire se relit une fois par ouverture de l'écran : c'est tout
-     l'historique du garage, on ne le relit pas à chaque lettre tapée. */
-  const memoire = apprendre(e);
+  /* La mémoire ne se relit que pour les prestations choisies, et seulement
+     quand le choix change : c'est l'historique du garage, on ne le relit pas
+     à chaque lettre du code moteur. */
+  let memoire = null;
+  let memoirePour = '';
+  const memoireDe = (ids) => {
+    const cle = ids.slice().sort().join('|');
+    if (!memoire || memoirePour !== cle) { memoire = apprendre(e, ids); memoirePour = cle; }
+    return memoire;
+  };
 
   /* --- ce qu'on a choisi ---------------------------------------------------- */
   let trouve = null;                  // le véhicule connu sous cette plaque
@@ -251,7 +258,7 @@ export function peindre(ctx) {
       return;
     }
     const prix = prixDuClient();
-    plan = devisExpress(e, v, choisies, prix, memoire);
+    plan = devisExpress(e, v, choisies, prix, memoireDe(choisies));
 
     const lignes = [];
     for (const b of plan.blocs) {
@@ -377,10 +384,20 @@ export function peindre(ctx) {
     const p = plaqueNue(immat.lire());
     if (!trouve && p.length < 5) { immat.erreur('Une plaque, au minimum.'); immat.focus(); return; }
     immat.erreur('');
-    if (!trouve && clientNeuf && !nomNeuf.lire() && !telNeuf.lire()) {
-      nomNeuf.erreur('Un nom ou un téléphone, pour pouvoir lui envoyer le devis.');
-      return;
+    /* Un devis part chez quelqu'un : sans client, il n'a pas de destinataire,
+       et le dossier n'a personne à rappeler. */
+    if (!(trouve && trouve.clientId)) {
+      if (clientNeuf && !nomNeuf.lire() && !telNeuf.lire()) {
+        nomNeuf.erreur('Un nom ou un téléphone, pour pouvoir lui envoyer le devis.');
+        nomNeuf.focus();
+        return;
+      }
+      if (!clientNeuf && !client.lire()) {
+        message('Choisissez le client, ou touchez « Nouveau client ».', { ton: 'alerte' });
+        return;
+      }
     }
+    nomNeuf.erreur('');
     enCours = true;
     if (bouton) bouton.disabled = true;
 
@@ -423,12 +440,10 @@ export function peindre(ctx) {
   energie.entree.addEventListener('change', refairePlan);
   typeNeuf.entree.addEventListener('change', refairePlan);
 
-  /* --- ce que l'outil sait, en une ligne ----------------------------------- */
-  const sait = ceQueJeSais(e);
-  const sous = sait.recettes
-    ? 'L’outil connaît ' + pluriel(sait.recettes, 'recette') + ' sur ' + pluriel(sait.moteurs, 'moteur')
-      + ', dont ' + sait.sures + ' ' + (sait.sures > 1 ? 'sûres' : 'sûre') + '.'
-    : 'L’outil apprend de chaque dossier livré. Pour l’instant, il ne sait encore rien.';
+  /* Ce que l'outil sait en entier se lit dans Réglages → Devis automatiques :
+     le compter ici relirait tout l'historique à chaque ouverture de l'écran,
+     et c'est l'écran qu'on ouvre le client au téléphone. */
+  const sous = 'Une plaque, une prestation : l’outil chiffre d’après ce que le garage a déjà fait.';
 
   const racine = h('div.pile.dx', [
     enTete({

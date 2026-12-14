@@ -466,6 +466,26 @@ groupe('Ce que l’outil sait, sans compter deux fois le même moteur', (m) => {
   verifie('la motorisation sans code compte à part', t.recettes, 2);
 });
 
+groupe('Relire seulement ce qu’on cherche apprend exactement la même chose', (m) => {
+  troisVidanges(m);
+  const { vidange, plaquettes, clio1, clio2 } = m;
+  faitLe(20, clio2, [lVidange(vidange), huile(), filtre(),
+    L({ type: 'mo', ref: 'MEC-04', libelle: 'Plaquettes', qte: 1.2, unite: 'h', prixHT: 65, prestationId: plaquettes.id }),
+    L({ type: 'piece', ref: 'GDB1844', libelle: 'Plaquettes avant TRW GDB1844', qte: 1, prixHT: 39 })]);
+  const resume = (mem) => Array.from(mem.entries())
+    .filter(([k]) => k.endsWith('§p:' + vidange.id))
+    .map(([k, r]) => [k, r.fois.size, Array.from(r.pieces.keys()).sort(), r.temps.length])
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  verifie('les recettes de la vidange sont identiques',
+    resume(R.apprendre(S.etat, [vidange.id])), resume(R.apprendre(S.etat)));
+  verifie('et rien d’autre n’est relu',
+    Array.from(R.apprendre(S.etat, [vidange.id]).keys()).some(k => k.endsWith('§p:' + plaquettes.id)), false);
+  const ctx = lit.prixDe(S.etat, clio1.clientId);
+  verifie('le devis proposé ne change pas',
+    JSON.stringify(R.devisExpress(S.etat, clio1, [vidange.id], ctx)),
+    JSON.stringify(R.devisExpress(S.etat, clio1, [vidange.id], ctx, R.apprendre(S.etat))));
+});
+
 /* ==========================================================================
    BILAN
    ========================================================================== */

@@ -89,7 +89,7 @@ try {
   await aller(banc, '/devis-express');
   const vu0 = await texte();
   b.dit(/Devis express/i.test(vu0) && /Le véhicule/i.test(vu0), 'l’écran s’ouvre');
-  b.dit(/recettes? sur \d+ moteurs?/.test(vu0), 'et dit ce que l’outil sait déjà', vu0.slice(0, 160));
+  b.dit(/d’après ce que le garage a déjà fait/.test(vu0), 'et dit d’où il tient ce qu’il sait', vu0.slice(0, 160));
   b.dit(await debordement() <= 1, 'rien ne déborde à 390 px');
 
   /* ======================================================================
@@ -161,11 +161,18 @@ try {
   await page.getByLabel('Code moteur').fill('k9k  608');
   await page.getByLabel('Marque').fill('Renault');
   await page.getByLabel('Modèle').fill('Clio IV');
+  await page.waitForTimeout(300);
+  await toucherPrestation('Vidange');
+  const sansClient = await compter();
+  await page.locator('#app .dx-actions button', { hasText: 'Créer le devis' }).first().click();
+  await page.waitForTimeout(400);
+  const toujours = await compter();
+  b.dit(toujours.devis === sansClient.devis && toujours.vehicules === sansClient.vehicules
+    && /devis-express/.test(page.url()), 'sans client, rien n’est créé : un devis doit partir chez quelqu’un');
   await page.locator('#app .segments button', { hasText: 'Nouveau client' }).click();
   await page.getByLabel('Nom du client').fill('Durand');
   await page.getByLabel('Téléphone').fill('0611223344');
   await page.waitForTimeout(350);
-  await toucherPrestation('Vidange');
   b.dit(await page.locator('#app .bandeau--ok').count() > 0,
     'le code moteur suffit : la vidange est sûre sur une voiture inconnue');
   const v0 = await compter();
@@ -264,6 +271,8 @@ try {
   const vu4 = await texte();
   b.dit(/Devis automatiques/i.test(vu4) && /Ce que l’outil sait déjà/i.test(vu4), 'la section des réglages existe');
   b.dit(/K9K 608/.test(vu4) && /Sûre/.test(vu4), 'elle montre la recette sûre sur K9K 608');
+  b.dit(/\b6\b.*dossiers lus/i.test(vu4) && /\b3\b.*moteurs/i.test(vu4), 'et ses chiffres : 6 dossiers lus, 3 moteurs',
+    (vu4.match(/\d+ ?dossiers lus.{0,60}/i) || [''])[0]);
   b.dit(/Encore/.test(vu4), 'et ce qu’il manque aux autres pour le devenir');
   await page.locator('#app .segments button', { hasText: 'Seul quand c’est sûr' }).click();
   await page.waitForTimeout(400);

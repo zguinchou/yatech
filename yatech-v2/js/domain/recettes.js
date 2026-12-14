@@ -204,6 +204,9 @@ export function dossiersQuiEnseignent(etat) {
 /**
  * Relit l'historique et rend ce que l'outil en sait.
  *
+ * @param {object} etat
+ * @param {Iterable} [seulement]  les prestations (identifiants) qui intéressent :
+ *                                le reste de l'historique n'est pas relu
  * @returns {Map} cle de recette → {
  *   niveau, signature, prestationCle, fois:Set(dossierIds),
  *   temps:[{ qte, quand }]                 heures facturées, pour la main-d'œuvre au temps
@@ -214,7 +217,7 @@ export function dossiersQuiEnseignent(etat) {
  *   })
  * }
  */
-export function apprendre(etat) {
+export function apprendre(etat, seulement) {
   const vehicules = new Map((etat.vehicules || []).map(v => [v.id, v]));
   const clients = new Map((etat.clients || []).map(c => [c.id, c]));
   const r = etat.reglages || {};
@@ -223,14 +226,36 @@ export function apprendre(etat) {
     .map(p => [net(p.code), p.id]));
   const clePrestation = clePrestationDe(parCode);
 
-  for (const { dossier, lignes, quand } of dossiersQuiEnseignent(etat)) {
-    const v = vehicules.get(dossier.vehiculeId) || null;
-    const sigs = signaturesDe(v);
-    const grille = contexte(r, clients.get(dossier.clientId) || null).grille;
+  /* Cinq ans de garage, c'est quatre mille dossiers : relus en entier à
+     chaque ouverture de fiche, ils figeaient l'écran du téléphone deux
+     secondes. Deux économies, sans rien changer à ce qui est appris :
+       - on ne relit que les prestations qu'on cherche, quand on le dit ;
+       - ce qui ne dépend que de la ligne (sa clé, sa sorte) se calcule une
+         fois par ligne, et pas une fois par niveau de moteur. Les libellés et
+         les véhicules se répètent : leur lecture est retenue. */
+  const filtre = seulement
+    ? new Set(Array.from(seulement, x => (String(x).startsWith('p:') ? String(x) : 'p:' + x)))
+    : null;
+  const sortes = new Map();
+  const sorteVite = (libelle) => {
+    const k = String(libelle || '');
+    if (!sortes.has(k)) sortes.set(k, sorteDe(k));
+    return sortes.get(k);
+  };
+  const signatures = new Map();
+  const signaturesVite = (vehiculeId) => {
+    if (!signatures.has(vehiculeId)) signatures.set(vehiculeId, signaturesDe(vehicules.get(vehiculeId) || null));
+    return signatures.get(vehiculeId);
+  };
 
-    /* Les lignes de prestation, dans l'ordre où elles sont écrites. */
-    const prestations = lignes.filter(l => estPrestation(l) && clePrestation(l));
-    if (!prestations.length) continue;
+  for (const { dossier, lignes, quand } of dossiersQuiEnseignent(etat)) {
+    /* Les lignes de prestation, dans l'ordre où elles sont écrites, avec leur
+       clé lue une seule fois. */
+    const cles = new Map();
+    for (const l of lignes) if (estPrestation(l)) { const k = clePrestation(l); if (k) cles.set(l, k); }
+    if (!cles.size) continue;
+    if (filtre && !Array.from(cles.values()).some(k => filtre.has(k))) continue;
+    const prestations = Array.from(cles.keys());
 
     /* Chaque pièce est rattachée à une prestation : par `pour` si la ligne le
        dit, sinon à la prestation écrite juste au-dessus, sinon à la première. */
@@ -242,18 +267,28 @@ export function apprendre(etat) {
     const douteuses = new Set();
     let courante = null;
     for (const l of lignes) {
-      if (estPrestation(l) && clePrestation(l)) { courante = l; continue; }
+      if (cles.has(l)) { courante = l; continue; }
       if (!l || l.type !== 'piece') continue;
       const cible = (l.pour && rattachees.has(l.pour)) ? l.pour
         : (courante ? courante.id : prestations[0].id);
       if (estUneQuestion(l)) { douteuses.add(cible); continue; }
-      if (!clePiece(l)) continue;
-      rattachees.get(cible).push(l);
+      const cle = clePiece(l);
+      if (!cle) continue;
+      const sorte = sorteVite(l.libelle);
+      rattachees.get(cible).push({
+        l, cle, sorte, cleSorte: sorte ? 's:' + nu(sorte) : null,
+        qte: nombre(l.qte, 1), prixHT: nombre(l.prixHT, 0), prixAchat: nombre(l.prixAchat, 0)
+      });
     }
+
+    const sigs = signaturesVite(dossier.vehiculeId);
+    const grille = contexte(r, clients.get(dossier.clientId) || null).grille;
 
     for (const p of prestations) {
       if (douteuses.has(p.id)) continue;
-      const cleP = clePrestation(p);
+      const cleP = cles.get(p);
+      if (filtre && !filtre.has(cleP)) continue;
+      const pieces = rattachees.get(p.id);
       for (const sig of sigs) {
         const cle = sig.cle + '§' + cleP;
         let rec = index.get(cle);
@@ -266,30 +301,31 @@ export function apprendre(etat) {
         rec.fois.add(dossier.id);
         if (p.type === 'mo' && p.unite === 'h') rec.temps.push({ qte: nombre(p.qte, 0), quand });
 
-        for (const l of rattachees.get(p.id)) {
+        const generique = sig.niveau === 'tous';
+        for (const x of pieces) {
+          const l = x.l;
           /* Au niveau « tous », on retient la SORTE, pas la référence : un
              filtre de Clio ne dit rien du filtre d'une 308. */
-          const sorte = sorteDe(l.libelle);
-          const cleL = sig.niveau === 'tous' ? (sorte ? 's:' + nu(sorte) : null) : clePiece(l);
+          const cleL = generique ? x.cleSorte : x.cle;
           if (!cleL) continue;
           let o = rec.pieces.get(cleL);
           if (!o) {
-            o = { cle: cleL, ref: sig.niveau === 'tous' ? '' : (l.ref || ''),
-              libelle: sig.niveau === 'tous' ? sorte : l.libelle, sorte,
-              unite: l.unite || 'u', pieceId: sig.niveau === 'tous' ? null : (l.pieceId || null),
+            o = { cle: cleL, ref: generique ? '' : (l.ref || ''),
+              libelle: generique ? x.sorte : l.libelle, sorte: x.sorte,
+              unite: l.unite || 'u', pieceId: generique ? null : (l.pieceId || null),
               fois: new Set(), qtes: [], prix: [], achats: [], fournisseurs: new Map() };
             rec.pieces.set(cleL, o);
           }
           if (o.fois.has(dossier.id)) continue;
           o.fois.add(dossier.id);
-          o.qtes.push(nombre(l.qte, 1));
-          if (nombre(l.prixHT, 0) > 0) o.prix.push({ prixHT: nombre(l.prixHT, 0), grille, quand });
-          if (nombre(l.prixAchat, 0) > 0) o.achats.push({ prix: nombre(l.prixAchat, 0), quand });
+          o.qtes.push(x.qte);
+          if (x.prixHT > 0) o.prix.push({ prixHT: x.prixHT, grille, quand });
+          if (x.prixAchat > 0) o.achats.push({ prix: x.prixAchat, quand });
           if (l.fournisseurId) o.fournisseurs.set(l.fournisseurId, (o.fournisseurs.get(l.fournisseurId) || 0) + 1);
-          if (!o.pieceId && l.pieceId && sig.niveau !== 'tous') o.pieceId = l.pieceId;
+          if (!o.pieceId && l.pieceId && !generique) o.pieceId = l.pieceId;
           /* Le libellé le plus récent l'emporte : c'est celui qu'on écrit
              aujourd'hui. */
-          if (sig.niveau !== 'tous' && quand >= (o.dernier || 0)) { o.libelle = l.libelle; o.dernier = quand; }
+          if (!generique && quand >= (o.dernier || 0)) { o.libelle = l.libelle; o.dernier = quand; }
         }
       }
     }
@@ -525,9 +561,10 @@ export function proposer(etat, vehicule, prestationId, ctx, index) {
  * @returns {object} { blocs:[proposer(...)], confiance, aCompleter, aRelire }
  */
 export function devisExpress(etat, vehicule, prestationIds, ctx, index) {
-  /* L'écran relit la mémoire une fois et la repasse à chaque frappe : la
-     reconstruire à chaque lettre du code moteur relirait tout l'historique. */
-  const memoire = index || apprendre(etat);
+  /* L'écran relit la mémoire quand on change de prestations, et la repasse à
+     chaque frappe : la reconstruire à chaque lettre du code moteur relirait
+     l'historique pour rien. */
+  const memoire = index || apprendre(etat, prestationIds || []);
   const blocs = (prestationIds || [])
     .map(id => proposer(etat, vehicule, id, ctx, memoire))
     .filter(Boolean);
@@ -574,15 +611,24 @@ export function piecesHabituelles(etat, dossier, ctx, index) {
     if (cible) servies.add(cible);
   }
 
-  const memoire = index || apprendre(etat);
-  const c = ctx || contexte(etat.reglages || {});
+  /* Les prestations sans pièces, d'abord : la plupart des dossiers n'en ont
+     aucune, et alors on ne relit pas une ligne d'historique. Sinon, on ne
+     relit que l'historique de celles-là. */
+  const orphelines = [];
   const vues = new Set();
-  const sortie = [];
   for (const l of lignes) {
     if (!estPrestation(l) || servies.has(l.id)) continue;
     const k = cle(l);
     if (!k || vues.has(k)) continue;
     vues.add(k);
+    orphelines.push({ l, k });
+  }
+  if (!orphelines.length) return [];
+
+  const memoire = index || apprendre(etat, vues);
+  const c = ctx || contexte(etat.reglages || {});
+  const sortie = [];
+  for (const { l, k } of orphelines) {
     const proposition = proposer(etat, vehicule, k.slice(2), c, memoire);
     if (!proposition || !proposition.niveau) continue;
     if (!proposition.pieces.length && !proposition.suggestions.length) continue;
