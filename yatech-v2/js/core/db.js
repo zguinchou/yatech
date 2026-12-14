@@ -47,6 +47,7 @@ const CLE_SECOURS_QUAND = 'yatech.etat.quand';
 
 let base = null;          // la connexion IndexedDB, une fois ouverte
 let modeSecours = false;  // vrai si on écrit dans localStorage
+let baseConnue = false;   // la base s'est ouverte au moins une fois
 
 /* --------------------------------------------------------------------------
    Ouverture
@@ -82,6 +83,7 @@ export async function demarrer() {
   try {
     base = await ouvrirBase();
     modeSecours = false;
+    baseConnue = true;
     return 'base';
   } catch (e) {
     /* Navigation privée, cookies bloqués, page embarquée : IndexedDB peut être
@@ -109,6 +111,54 @@ function transaction(tiroir, mode) {
   });
 }
 
+/*
+ * UNE BASE QUI A LÂCHÉ UNE FOIS N'EST PAS PERDUE POUR LA JOURNÉE.
+ *
+ * Avant, le premier échec faisait passer l'onglet en secours jusqu'au
+ * rechargement : il n'écrivait plus que dans localStorage et ne relisait plus
+ * que lui. Pendant ce temps, l'onglet voisin, resté sur la base, continuait
+ * d'y écrire. Les deux ne se voyaient plus, et la règle « le plus frais
+ * gagne » faisait le reste : la première écriture de l'onglet en secours
+ * effaçait le travail de l'autre, à l'écran puis au redémarrage. Et sur une
+ * tablette pleine, la place revenue ne servait à rien : on ne retentait
+ * jamais la base, et un document trop gros pour localStorage était perdu.
+ *
+ * Safari ferme la connexion pour de bon : la réutiliser lève à chaque fois.
+ * Il faut donc en ROUVRIR une, et retenter une fois. Une seule réouverture à
+ * la fois, et pas plus de quelques secondes : une ouverture qui ne répond
+ * jamais (Safari encore) bloquerait toutes les écritures derrière elle.
+ */
+const OUVERTURE_MAX_MS = 4000;
+let reouverture = null;
+
+function rouvrir() {
+  if (reouverture) return reouverture;
+  const ancienne = base;
+  reouverture = new Promise((ok, non) => {
+    let fini = false;
+    const minuteur = setTimeout(() => { fini = true; non(new Error('ouverture trop lente')); }, OUVERTURE_MAX_MS);
+    ouvrirBase().then((b) => {
+      clearTimeout(minuteur);
+      if (fini) { try { b.close(); } catch (e) {} return; }   // arrivée trop tard
+      fini = true;
+      if (ancienne && ancienne !== b) { try { ancienne.close(); } catch (e) {} }
+      base = b;
+      ok(b);
+    }, (e) => { clearTimeout(minuteur); if (!fini) { fini = true; non(e); } });
+  }).finally(() => { reouverture = null; });
+  return reouverture;
+}
+
+/** Fait un travail sur la base ; s'il échoue, rouvre la connexion et retente
+ *  une fois. Lève si la base ne répond toujours pas. */
+async function avecLaBase(travail) {
+  try { return await travail(); }
+  catch (e) {
+    await rouvrir();
+    return travail();
+  }
+}
+
 function attendre(requete) {
   return new Promise((ok, non) => {
     requete.onsuccess = () => ok(requete.result);
@@ -125,11 +175,15 @@ export async function lireEtat() {
   /* On ouvre LES DEUX tiroirs et on garde le plus frais. S'arrêter au premier
      qui répond, c'était perdre un après-midi de travail sans le dire. */
   let deLaBase = null, baseQuand = 0;
-  if (!modeSecours && base) {
+  /* Même en secours, on regarde la base : un onglet voisin y écrit peut-être
+     encore, et c'est son travail qu'on écraserait sans l'avoir vu. */
+  if (baseConnue) {
     try {
-      const { magasin } = await transaction(TIROIR_ETAT, 'readonly');
-      deLaBase = await attendre(magasin.get(CLE_ETAT));
-      if (deLaBase) baseQuand = Number(await attendre(magasin.get(CLE_QUAND))) || 0;
+      await avecLaBase(async () => {
+        const { magasin } = await transaction(TIROIR_ETAT, 'readonly');
+        deLaBase = await attendre(magasin.get(CLE_ETAT));
+        baseQuand = deLaBase ? Number(await attendre(magasin.get(CLE_QUAND))) || 0 : 0;
+      });
     } catch (e) {
       /* Base illisible en cours de route : on ne perd pas la main, le tiroir
          de secours a peut-être quelque chose. */
@@ -151,16 +205,21 @@ export async function lireEtat() {
 
 /** Enregistre le document complet. Rend true si l'écriture a bien eu lieu. */
 export async function ecrireEtat(doc) {
-  if (!modeSecours && base) {
+  /* La base d'abord, même en secours : si elle répond de nouveau (connexion
+     rouverte, place libérée), on y retourne et on sort du secours. */
+  if (baseConnue) {
     try {
-      const { t, magasin } = await transaction(TIROIR_ETAT, 'readwrite');
-      magasin.put(doc, CLE_ETAT);
-      magasin.put(Date.now(), CLE_QUAND);
-      await new Promise((ok, non) => {
-        t.oncomplete = ok;
-        t.onerror = () => non(t.error);
-        t.onabort = () => non(t.error || new Error('écriture abandonnée'));
+      await avecLaBase(async () => {
+        const { t, magasin } = await transaction(TIROIR_ETAT, 'readwrite');
+        magasin.put(doc, CLE_ETAT);
+        magasin.put(Date.now(), CLE_QUAND);
+        await new Promise((ok, non) => {
+          t.oncomplete = ok;
+          t.onerror = () => non(t.error);
+          t.onabort = () => non(t.error || new Error('écriture abandonnée'));
+        });
       });
+      modeSecours = false;
       return true;
     } catch (e) {
       /* Quota dépassé, base fermée par le navigateur : on bascule en secours

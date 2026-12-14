@@ -425,6 +425,12 @@ function surveillerEcritures() {
       });
       return;
     }
+    /* Et quand elle répond de nouveau, on le dit aussi : sinon l'alerte de
+       secours resterait la dernière nouvelle. */
+    if (detail && detail.quoi === 'retour en base') {
+      message('La base du navigateur répond de nouveau : tout s’y enregistre.');
+      return;
+    }
     if (detail && detail.grave) {
       messageErreur('Impossible d’enregistrer : la mémoire de l’appareil est pleine. '
         + 'Faites une sauvegarde, puis libérez de la place.', {

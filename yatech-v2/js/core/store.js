@@ -268,6 +268,8 @@ function prevenir(detail) {
 
 let ecritureEnCours = null;
 let echecSignale = false;
+let relance = null;                       // la prochaine tentative après un échec
+const RELANCE_APRES_ECHEC_MS = 15000;
 
 /*
  * LE TEXTE QUI N'EST PAS ENCORE DANS L'ÉTAT.
@@ -328,13 +330,26 @@ export async function ecrire() {
         if (base.enSecours() && S.mode !== 'secours') {
           S.mode = 'secours';
           prevenir({ quoi: 'passage en secours', grave: true });
+        } else if (!base.enSecours() && S.mode === 'secours') {
+          /* Et la base a répondu de nouveau : le bandeau des réglages ne doit
+             pas continuer d'annoncer un secours qui n'en est plus un. */
+          S.mode = 'base';
+          prevenir({ quoi: 'retour en base' });
         }
         diffuser();
-      } else if (!echecSignale) {
-        echecSignale = true;
-        /* Plus de place : il faut le dire, et fort. Continuer en silence, c'est
-           laisser quelqu'un travailler une journée pour rien. */
-        prevenir({ quoi: 'écriture impossible', grave: true });
+      } else {
+        /* Rien n'est sur le disque : le travail est TOUJOURS en attente.
+           ecrireEtat() ne lève pas quand la place manque, il rend false — et
+           S.sale, remis à faux avant d'écrire, restait faux : plus aucune
+           tentative, la fermeture de l'appli n'écrivait rien, et l'annonce
+           d'un autre onglet relisait le disque par-dessus ce travail. */
+        S.sale = true;
+        if (!echecSignale) {
+          echecSignale = true;
+          /* Plus de place : il faut le dire, et fort. Continuer en silence,
+             c'est laisser quelqu'un travailler une journée pour rien. */
+          prevenir({ quoi: 'écriture impossible', grave: true });
+        }
       }
       return ok;
     })
@@ -345,8 +360,14 @@ export async function ecrire() {
          anti-rebond pour rien : ecrire() lui avait rendu la promesse en cours
          et personne ne la replanifiait. Elle restait en mémoire jusqu'au geste
          suivant — et si la tablette était verrouillée puis l'onglet tué avant,
-         elle était perdue. On reprend donc la main ici. */
-      if (S.sale) planifierEcriture();
+         elle était perdue. On reprend donc la main ici. Après un échec, on
+         espace : un disque plein ne se libère pas en 400 ms, et retenter sans
+         cesse ferait ramer l'outil pour rien. Un seul minuteur à la fois. */
+      clearTimeout(relance);
+      if (S.sale) {
+        if (echecSignale) relance = setTimeout(planifierEcriture, RELANCE_APRES_ECHEC_MS);
+        else planifierEcriture();
+      }
     });
 
   return ecritureEnCours;

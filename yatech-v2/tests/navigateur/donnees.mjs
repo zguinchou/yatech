@@ -237,6 +237,108 @@ try {
   b.dit(await page.locator('.modale').count() === 0,
     'le bouton ferme : il faut le vouloir, pas l’effleurer');
 
+  /* --- 6. un onglet dont la base a lâché ne fait pas perdre l'autre ---- */
+  b.groupe('Un onglet dont la base a lâché n’efface pas le travail de l’autre');
+  /* Safari ferme la connexion de l'onglet A pour de bon. Avant, A passait en
+     secours jusqu'au rechargement, ne relisait plus la base où l'onglet B
+     continuait d'écrire, et sa première écriture (plus fraîche) effaçait le
+     travail de B — à l'écran, puis au redémarrage. */
+  await aller(banc, '/');
+  const ongletA = await banc.contexte.newPage();
+  await ongletA.goto(banc.adresse + 'index.html#/');
+  await pret(ongletA);
+  const ongletB = await banc.contexte.newPage();
+  await ongletB.goto(banc.adresse + 'index.html#/');
+  await pret(ongletB);
+  const ecritClient = (p, nom) => p.evaluate(async (nom) => {
+    const { maj, ecrireMaintenant } = await import('/js/core/store.js');
+    maj('Client créé', (e) => { e.clients.push({ id: nom, nom }); });
+    return ecrireMaintenant();
+  }, nom);
+  const connait = (p, nom) => p.evaluate(async (nom) => {
+    const { S } = await import('/js/core/store.js');
+    return S.etat.clients.some(c => c.id === nom);
+  }, nom);
+  await ongletA.evaluate(() => {
+    const vraie = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (t, m) {
+      if (m === 'readwrite' && !window.__connexionCoupee) { window.__connexionCoupee = true; this.close(); }
+      return vraie.call(this, t, m);
+    };
+  });
+  await ecritClient(ongletA, 'essai-A1');
+  await ongletB.waitForTimeout(600);           // B relit avant d'écrire à son tour
+  await ecritClient(ongletB, 'essai-B1');
+  await ongletA.waitForTimeout(600);
+  b.dit(await connait(ongletA, 'essai-B1'), 'A voit ce que B a écrit dans la base');
+  await ecritClient(ongletA, 'essai-A2');
+  await ongletB.waitForTimeout(600);
+  b.dit(await connait(ongletB, 'essai-B1') && await connait(ongletB, 'essai-A2'),
+    'B garde son travail et voit celui de A');
+  await ongletA.close();
+  await ongletB.close();
+  const auRedemarrage = await page.evaluate(async () => {
+    const base = await import('/js/core/db.js');
+    const doc = await base.lireEtat();
+    return ['essai-A1', 'essai-B1', 'essai-A2'].filter(x => doc.clients.some(c => c.id === x));
+  });
+  b.dit(auRedemarrage.length === 3, 'et au redémarrage, rien ne manque',
+    'présents : ' + auRedemarrage.join(', '));
+
+  /* --- 7. une écriture ratée reste en attente -------------------------- */
+  b.groupe('Une écriture ratée reste à faire, et retrouve la base');
+  /* Tablette pleine : l'écriture échoue. Avant, S.sale retombait à faux —
+     plus aucune tentative, la fermeture de l'appli n'écrivait rien — et le
+     premier échec condamnait l'onglet au petit tiroir de secours, où un gros
+     document ne rentre pas, même une fois la place revenue. */
+  const plein = await banc.contexte.newPage();
+  await plein.goto(banc.adresse + 'index.html#/');
+  await pret(plein);
+  const ecriturePerdue = await plein.evaluate(async () => {
+    const { S, maj } = await import('/js/core/store.js');
+    const vraieT = IDBDatabase.prototype.transaction;
+    const vraiS = Storage.prototype.setItem;
+    window.__plein = true;
+    IDBDatabase.prototype.transaction = function (t, m) {
+      if (window.__plein && m === 'readwrite') throw new DOMException('plein', 'QuotaExceededError');
+      return vraieT.call(this, t, m);
+    };
+    Storage.prototype.setItem = function (k, v) {
+      if (window.__secoursPlein && k === 'yatech.etat') throw new DOMException('trop gros', 'QuotaExceededError');
+      return vraiS.call(this, k, v);
+    };
+    /* D'abord la base refuse, le tiroir de secours accepte : on passe en
+       secours. Puis le document grossit et le tiroir de secours, trop petit,
+       refuse à son tour. */
+    maj('Note posée', (e) => { e.reglages.essaiNoteSecours = 'posée'; });
+    await new Promise(r => setTimeout(r, 1200));
+    const enSecours = S.mode;
+    window.__secoursPlein = true;
+    maj('Facture émise', (e) => { e.reglages.essaiFacturePleine = 'émise'; });
+    await new Promise(r => setTimeout(r, 1200));
+    const apresEchec = { sale: S.sale, mode: enSecours };
+    window.__plein = false;                       // on a libéré de la place
+    window.dispatchEvent(new Event('pagehide'));  // et on balaie l'appli
+    await new Promise(r => setTimeout(r, 800));
+    const surLaBase = await new Promise((ok) => {
+      const q = indexedDB.open('yatech');
+      q.onsuccess = () => {
+        const g = q.result.transaction('etat').objectStore('etat').get('document');
+        g.onsuccess = () => { ok(!!(g.result && g.result.reglages.essaiFacturePleine)); q.result.close(); };
+      };
+    });
+    return { apresEchec, surLaBase, modeFinal: S.mode };
+  });
+  b.dit(ecriturePerdue.apresEchec.mode === 'secours', 'la base refusée, l’onglet est passé en secours',
+    'mode : ' + ecriturePerdue.apresEchec.mode);
+  b.dit(ecriturePerdue.apresEchec.sale === true,
+    'après l’échec, le travail est toujours marqué « à enregistrer »',
+    JSON.stringify(ecriturePerdue.apresEchec));
+  b.dit(ecriturePerdue.surLaBase, 'la place revenue, la fermeture l’écrit dans la base');
+  b.dit(ecriturePerdue.modeFinal === 'base', 'et l’onglet sort du mode de secours',
+    'mode : ' + ecriturePerdue.modeFinal);
+  await plein.close();
+
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur l’ensemble');
 
