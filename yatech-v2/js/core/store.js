@@ -297,7 +297,12 @@ function champActif() {
   if (typeof document === 'undefined') return null;
   const a = document.activeElement;
   if (!a) return null;
-  const estUnChamp = /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable;
+  /* Seuls les champs où l'on TAPE gardent du texte hors de l'état. Une case
+     à cocher, un bouton radio ou une liste remontent leur valeur tout de
+     suite : les compter comme une saisie retenait le repeint de l'autre
+     onglet sans rien protéger. */
+  const estUnChamp = a.tagName === 'TEXTAREA' || a.isContentEditable
+    || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color|image)$/i.test(a.type || ''));
   return estUnChamp ? a : null;
 }
 
@@ -420,22 +425,63 @@ function brancherCanal(recettes) {
        recharge pas si on a soi-même des changements en attente — ce serait les
        écraser ; ils partiront d'abord, et l'autre onglet relira à son tour. */
     if (S.sale || ecritureEnCours) return;
-    /* Quelqu'un est en train d'écrire dans un champ. Relire et repeindre
-       maintenant reconstruirait ce champ depuis l'état — donc vide. On laisse
-       sa phrase tranquille : la version de l'autre onglet arrivera à son
-       prochain enregistrement, ou en changeant d'écran. Un chiffre périmé
-       pendant trente secondes vaut mieux qu'un constat perdu. */
-    if (uneSaisieEstEnCours()) return;
+    /* On relit TOUJOURS l'état, même quand quelqu'un écrit dans un champ.
+       Ne pas relire du tout, c'était garder un document périmé que le geste
+       suivant réécrivait en entier par-dessus celui de l'autre onglet : son
+       travail disparaissait du disque, puis de son propre écran. Un curseur
+       resté dans une recherche suffisait. Le texte du champ, lui, n'est pas
+       dans l'état : son « change », au blur, s'appliquera au document frais
+       (les gestes retrouvent leur cible par identifiant).
+       Limite connue : un éditeur qui garde une référence à l'ancien état
+       (l'éditeur de lignes d'un dossier ou d'un devis) réécrit son tableau
+       entier au blur ; une modification des MÊMES lignes faite dans l'autre
+       onglet serait alors écrasée. C'est un conflit sur une seule fiche, pas
+       sur tout le garage. */
     try {
       const doc = await base.lireEtat();
-      if (doc) {
-        S.etat = recettes.normaliser(doc);
-        pile.length = 0;          // l'histoire locale ne colle plus
-        pileRefaire.length = 0;
-        prevenir({ quoi: 'ailleurs' });
-      }
-    } catch (err) { /* on garde ce qu'on a */ }
+      /* Une modification locale a pu arriver pendant la lecture : elle
+         passe d'abord, l'autre onglet relira à son tour. */
+      if (!doc || S.sale || ecritureEnCours) return;
+      S.etat = recettes.normaliser(doc);
+      pile.length = 0;          // l'histoire locale ne colle plus
+      pileRefaire.length = 0;
+    } catch (err) { return; /* on garde ce qu'on a */ }
+    /* Seul le REPEINT attend : il reconstruirait le champ depuis l'état, donc
+       vide, et couperait le clavier en pleine phrase. */
+    repeintEnAttente = true;
+    repeindreSiLibre();
   };
+
+  /* Quand repeindre ? Pas au premier « focusout » : il part au mousedown, et
+     un repeint glissé entre mousedown et mouseup remplace le bouton visé —
+     le clic est avalé, un « Valider » ne valide rien. Et pas pendant un Tab
+     vers l'élément suivant : on le reconstruirait sous le curseur, et le
+     focus retomberait sur la page. On attend donc que le doigt ou la souris
+     soit relevé, qu'aucun champ de saisie n'ait le focus, et que personne ne
+     navigue au clavier ; tant que ce n'est pas le cas, on reste en attente.
+     L'état, lui, est déjà frais : seul l'affichage patiente. */
+  const plusTard = () => { if (repeintEnAttente) setTimeout(repeindreSiLibre, 0); };
+  document.addEventListener('pointerdown', () => { pointeurEnfonce = true; }, true);
+  document.addEventListener('pointerup', () => { pointeurEnfonce = false; plusTard(); }, true);
+  document.addEventListener('pointercancel', () => { pointeurEnfonce = false; plusTard(); }, true);
+  document.addEventListener('focusout', plusTard, true);
+}
+
+let repeintEnAttente = false;
+let pointeurEnfonce = false;
+
+/* Un élément atteint au clavier (Tab) : le reconstruire lui ôterait le focus. */
+function focusAuClavier() {
+  if (typeof document === 'undefined') return false;
+  const a = document.activeElement;
+  if (!a || a === document.body || a === document.documentElement) return false;
+  try { return a.matches(':focus-visible'); } catch (e) { return false; }
+}
+
+function repeindreSiLibre() {
+  if (!repeintEnAttente || pointeurEnfonce || uneSaisieEstEnCours() || focusAuClavier()) return;
+  repeintEnAttente = false;
+  prevenir({ quoi: 'ailleurs' });
 }
 
 function diffuser() {

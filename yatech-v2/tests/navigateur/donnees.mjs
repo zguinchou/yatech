@@ -183,6 +183,75 @@ try {
     'le texte en cours d’écriture est toujours là',
     survit.present ? JSON.stringify(survit.texte) : 'le champ a été démonté');
   b.dit(survit.focus, 'et le clavier n’a pas été coupé');
+
+  /* Mais l'état, lui, a été relu. Avant, l'onglet au curseur actif ignorait
+     l'annonce pour de bon : il gardait un document périmé, et son geste
+     suivant le réécrivait en entier par-dessus celui de l'autre onglet. Un
+     curseur laissé dans une recherche suffisait à effacer une facture. */
+  const relu = await page.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    return S.etat.reglages.essaiAilleurs;
+  });
+  b.dit(relu === 'oui', 'l’état de l’onglet au curseur actif a quand même été relu',
+    'il connaît : ' + relu);
+  await page.evaluate(async () => {
+    document.getElementById('essai-constat').remove();
+    const { maj, ecrireMaintenant } = await import('/js/core/store.js');
+    maj('Geste quelconque', (e) => { e.reglages.essaiGesteA = 'oui'; });
+    await ecrireMaintenant();
+  });
+  await autre.waitForTimeout(600);
+  const apresGeste = await page.evaluate(async () => {
+    const base = await import('/js/core/db.js');
+    const doc = await base.lireEtat();
+    return doc.reglages.essaiAilleurs;
+  });
+  const autreVoit = await autre.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    return S.etat.reglages.essaiAilleurs;
+  });
+  b.dit(apresGeste === 'oui' && autreVoit === 'oui',
+    'le geste suivant n’efface pas le travail de l’autre onglet',
+    'sur le disque : ' + apresGeste + ', dans l’autre onglet : ' + autreVoit);
+
+  /* Le repeint différé ne doit ni couper le clavier ni avaler un clic. Il ne
+     part pas au premier « focusout » : celui-ci arrive au mousedown, et un
+     repeint glissé avant le mouseup remplaçait le bouton visé. */
+  const annoncerDepuisLAutre = (valeur) => autre.evaluate(async (v) => {
+    const { maj, ecrireMaintenant } = await import('/js/core/store.js');
+    maj('Créneau posé depuis l’autre onglet', (e) => { e.reglages.essaiAilleurs = v; });
+    await ecrireMaintenant();
+  }, valeur);
+  const recherche = '#app input[type=search], #app input.saisie';
+  await aller(banc, '/clients');
+  await page.locator(recherche).first().focus();
+  await annoncerDepuisLAutre('tab');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(200);
+  const apresTab = await page.evaluate(() => document.activeElement.tagName);
+  b.dit(apresTab !== 'BODY', 'un Tab hors du champ garde le focus sur l’élément suivant',
+    'focus sur : ' + apresTab);
+
+  await aller(banc, '/');
+  await aller(banc, '/clients');
+  await page.locator(recherche).first().focus();
+  await annoncerDepuisLAutre('clic');
+  await page.waitForTimeout(700);
+  const cible = await page.evaluate(() => {
+    window.__clics = 0;
+    const bouton = [...document.querySelectorAll('#app button')].find(x => /Tous/.test(x.textContent));
+    bouton.addEventListener('click', () => { window.__clics++; });
+    const r = bouton.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.move(cible.x, cible.y);
+  await page.mouse.down();
+  await page.waitForTimeout(80);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  b.dit(await page.evaluate(() => window.__clics) === 1,
+    'un clic sur un bouton en sortant du champ arrive bien au bouton');
   await autre.close();
 
   /* --- 5. une feuille où l'on a écrit ne se ferme pas par mégarde ------- */
