@@ -475,6 +475,9 @@ export function editeurLignes(o) {
     const fenetre = modale({
       titre: 'Catalogue',
       taille: 'large',
+      /* Une fenêtre de choix : la recherche tapée n'est pas une saisie à
+         protéger, Échap et le voile la ferment. */
+      jetable: true,
       corps: h('div.pile', [recherche, filtres, liste]),
       actions: [{ texte: 'Fermer', ton: 'contour' }]
     });
@@ -523,6 +526,9 @@ export function editeurLignes(o) {
     const fenetre = modale({
       titre: 'Stock',
       taille: 'large',
+      /* Une fenêtre de choix : la recherche tapée n'est pas une saisie à
+         protéger, Échap et le voile la ferment. */
+      jetable: true,
       corps: h('div.pile', [
         h('input.saisie', {
           type: 'search', placeholder: 'Référence, désignation, emplacement…', autofocus: true,

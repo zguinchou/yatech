@@ -8,7 +8,7 @@
    un essai pour les retenir.
    ========================================================================== */
 
-import { ouvrir, semer, aller, pret, bilan } from './base.mjs';
+import { ouvrir, semer, aller, pret, bilan, etat } from './base.mjs';
 
 const b = bilan('Données');
 const banc = await ouvrir();
@@ -236,6 +236,106 @@ try {
   await page.waitForTimeout(400);
   b.dit(await page.locator('.modale').count() === 0,
     'le bouton ferme : il faut le vouloir, pas l’effleurer');
+
+  /* --- 6. les champs posés après coup sont gardés aussi ------------------ */
+  b.groupe('« Nouveau dossier » garde la demande tapée après le choix du client');
+  /* La garde relevait une photo des champs à l'ouverture. Dans « Nouveau
+     dossier », la demande du client n'apparaît qu'une fois le client choisi :
+     elle n'était jamais surveillée, et ce qu'on y tapait partait sur Échap ou
+     un toucher du voile, sans un mot. C'est la fenêtre la plus ouverte de la
+     journée : on l'essaie par le vrai chemin, pas par une fenêtre d'essai. */
+  const modales = () => page.locator('.modale').count();
+  const ouvrirNouveauDossier = async () => {
+    await aller(banc, '/');
+    await page.locator('button:visible', { hasText: 'Nouveau dossier' }).first().click();
+    await page.waitForSelector('.modale input[type=search]');
+    await page.waitForTimeout(300);
+  };
+  const choisirDupuis = async () => {
+    await page.locator('.modale input[type=search]').fill('Dupuis');
+    await page.waitForTimeout(400);
+    await page.locator('.modale .pile-s button.carte.rang').first().click();
+    await page.waitForSelector('.modale textarea');
+    await page.waitForTimeout(300);
+  };
+  const DEMANDE = 'ça broute à froid, voyant orange depuis mardi';
+  const nbDossiers = (await etat(page)).dossiers.length;
+
+  const ecrireLaDemande = async () => {
+    await ouvrirNouveauDossier();
+    await choisirDupuis();
+    await page.locator('.modale textarea').first().fill(DEMANDE);
+  };
+  await ecrireLaDemande();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  b.dit(await modales() === 1, 'demande tapée après le client : Échap ne la jette pas');
+  /* Si Échap l'a jetée, on la réécrit : le voile mérite son propre verdict. */
+  if (!await modales()) await ecrireLaDemande();
+  await page.locator('.masque').first().click({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(400);
+  b.dit(await modales() === 1, 'ni un toucher du voile');
+  if (!await modales()) await ecrireLaDemande();
+  b.dit(await page.locator('.modale textarea').first().inputValue() === DEMANDE,
+    'et la demande est intacte');
+  await page.locator('.modale button', { hasText: 'Annuler' }).last().click();
+  await page.waitForTimeout(400);
+
+  /* La recherche a servi à trouver le client, puis elle a disparu : elle ne
+     retient pas la fenêtre. Le kilométrage que l'écran pose en choisissant le
+     véhicule non plus — ce n'est pas une main qui l'a écrit. */
+  await ouvrirNouveauDossier();
+  await choisirDupuis();
+  await page.locator('.modale .champ button.carte.rang').first().click();
+  await page.waitForTimeout(300);
+  b.dit(await page.locator('.modale input.saisie--num').evaluateAll(
+    (l) => l.some((c) => c.value !== '')), 'le kilométrage du véhicule est posé par l’écran');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  b.dit(await modales() === 0, 'client trouvé par la recherche, rien tapé d’autre : Échap ferme');
+
+  /* Tapé puis tout effacé : il n'y a plus rien à garder. */
+  await ouvrirNouveauDossier();
+  await choisirDupuis();
+  await page.locator('.modale textarea').first().fill('x');
+  await page.locator('.modale textarea').first().fill('');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  b.dit(await modales() === 0, 'tapé puis effacé : Échap ferme');
+
+  /* Un nom tapé que personne ne porte, lui, se garde : il pré-remplit le
+     nouveau client. */
+  await ouvrirNouveauDossier();
+  await page.locator('.modale input[type=search]').fill('Zébulon Personne');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  b.dit(await modales() === 1, 'un nom tapé sans client trouvé : Échap ne le jette pas');
+  await page.locator('.modale button', { hasText: 'Annuler' }).last().click();
+  await page.waitForTimeout(400);
+  b.dit((await etat(page)).dossiers.length === nbDossiers, 'aucun dossier créé en chemin');
+
+  /* --- 7. une recherche n'est pas une saisie -------------------------- */
+  b.groupe('Une recherche dans le stock ou le catalogue ne retient pas la fenêtre');
+  /* « Stock » et « Catalogue » ne servent qu'à choisir : leur recherche
+     comptait comme une saisie, et Échap était refusé dès qu'on avait tapé un
+     mot — « votre saisie reste là », alors qu'il n'y avait rien à garder. */
+  const devis = (await etat(page)).devis.find((d) => d.statut === 'brouillon');
+  await aller(banc, '/devis/' + devis.id);
+  await page.waitForTimeout(400);
+  for (const [bouton, nom, geste] of [['Du stock', 'Stock', 'Échap'], ['Du catalogue', 'Catalogue', 'voile']]) {
+    await page.locator('button', { hasText: bouton }).first().click();
+    await page.waitForSelector('.modale input[type=search]');
+    await page.waitForTimeout(300);
+    await page.locator('.modale input[type=search]').fill('0986');
+    await page.waitForTimeout(400);
+    if (geste === 'Échap') await page.keyboard.press('Escape');
+    else await page.locator('.masque').last().click({ position: { x: 5, y: 5 } });
+    await page.waitForTimeout(400);
+    const reste = await modales();
+    b.dit(reste === 0, '« ' + nom + ' » : « 0986 » cherché, ' + (geste === 'Échap' ? 'Échap' : 'le voile') + ' ferme');
+    if (reste) { await page.locator('.modale button', { hasText: 'Fermer' }).last().click(); await page.waitForTimeout(300); }
+  }
 
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur l’ensemble');
