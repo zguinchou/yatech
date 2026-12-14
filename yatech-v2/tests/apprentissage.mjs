@@ -32,7 +32,13 @@ function groupe(nom, fn) {
   /* Chaque groupe repart d'un garage neuf. */
   S.etat = normaliser(neuf());
   S.moi = { id: 'usr_essai', nom: 'Essai', prenom: 'Jean' };
-  fn(monter());
+  /* Un groupe qui LÈVE est un échec, pas un arrêt : sinon une règle cassée
+     fait planter l'essai, et masque le bilan de tous les groupes suivants. */
+  try { fn(monter()); }
+  catch (err) {
+    echecs++;
+    g.lignes.push('  ✗ le groupe a levé une erreur : ' + String(err && err.message ? err.message : err));
+  }
 }
 
 function verifie(quoi, obtenu, attendu) {
