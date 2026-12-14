@@ -131,10 +131,23 @@ export async function deballer(charge) {
   return g;
 }
 
-/** Le lien complet à envoyer au confrère. */
-export async function lienGrille(e, client) {
+/**
+ * La charge à mettre dans le lien, ou null si la page du confrère ne saurait
+ * pas la relire (catalogue trop gros pour les bornes du codec).
+ *
+ * On relit ce qu'on vient d'emballer plutôt que de deviner une taille : sans
+ * cela, le garage envoyait un lien mort, et le confrère lisait « coupé en
+ * chemin » sur un lien intact. Null laisse à chaque écran le soin de le dire.
+ */
+export async function chargeGrille(e, client) {
   const charge = await emballer(preparerGrille(e, client));
-  return location.origin + location.pathname + '#/grille/' + charge;
+  return (await deballer(charge)) ? charge : null;
+}
+
+/** Le lien complet à envoyer au confrère, ou null (voir `chargeGrille`). */
+export async function lienGrille(e, client) {
+  const charge = await chargeGrille(e, client);
+  return charge ? location.origin + location.pathname + '#/grille/' + charge : null;
 }
 
 /** Le nombre de prestations d'une grille, sans la parcourir à la main. */

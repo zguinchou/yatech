@@ -127,6 +127,12 @@ export async function deballerDemande(texte) {
   const reste = t.slice(i + MARQUE.length);
   const m = /^[A-Za-z0-9_-]+/.exec(reste);
   if (!m) return null;
+  /* Une demande se colle dans un SMS : vingt prestations au plus, quelques
+     centaines de caractères. Au-delà de seize mille, ce n'en est pas une, et
+     la borne évite de dérouler du gzip étranger pour rien. Elle vivait dans
+     le codec, où elle refusait aussi les grilles, qui voyagent dans une
+     adresse et non dans un message. */
+  if (m[0].length > 16000) return null;
   const d = await deballer(m[0]);
   if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
   if (nombre(d.v, 0) > VERSION_DEMANDE) return null;

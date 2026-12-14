@@ -881,6 +881,37 @@ groupe('Modifications et annulation', () => {
         + prixPro + ' € à 5 %)', grille, facture);
     }
   }
+
+  /* Une grille voyage dans une ADRESSE, pas dans un SMS. Un navigateur qui ne
+     sait pas compresser (charge « p ») dépassait seize mille caractères vers
+     deux cents prestations, et la page du confrère disait « coupé en chemin »
+     à un lien intact. */
+  {
+    const { chargeGrille } = await import('../js/domain/grille.js');
+    const catalogue = (n) => Array.from({ length: n }, (_, i) => {
+      const p = e.prestations[i % e.prestations.length];
+      return Object.assign({}, p, { id: 'g' + i, code: 'G' + i, actif: true,
+        libelle: p.libelle + ' — modèle ' + Math.floor(i / e.prestations.length) });
+    });
+    const sansCompression = async (faire) => {
+      const garde = globalThis.CompressionStream;
+      delete globalThis.CompressionStream;
+      try { return await faire(); } finally { globalThis.CompressionStream = garde; }
+    };
+    const gros = Object.assign({}, e, { prestations: catalogue(220) });
+    const charge = await sansCompression(() => emballer(preparerGrille(gros, pro)));
+    vrai('une grille de 220 prestations sans compression dépasse seize mille caractères',
+      charge[0] === 'p' && charge.length > 16000);
+    const relue = await deballer(charge);
+    verifie('… et se relit quand même', compteGrille(relue), 220);
+    vrai('le lien en est fabriqué', !!(await sansCompression(() => chargeGrille(gros, pro))));
+
+    /* Au-delà de ce qu'une adresse peut porter, le garage le sait AVANT
+       d'envoyer : pas de lien mort. */
+    const enorme = Object.assign({}, e, { prestations: catalogue(2600) });
+    verifie('un catalogue qui ne tient plus dans un lien ne donne pas de lien',
+      await sansCompression(() => chargeGrille(enorme, pro)), null);
+  }
 }
 
 /* --- l'aller-retour d'une demande, asynchrone aussi ---------------------- */
@@ -917,6 +948,15 @@ groupe('Modifications et annulation', () => {
   verifie('un code abîmé ne donne rien', await deballerDemande(MARQUE + 'zNAWAK!!'), null);
   verifie('une demande d’une version future est refusée',
     await deballerDemande(MARQUE + await (await import('../js/core/codec.js')).emballer({ v: 99, p: [] })), null);
+
+  /* La borne du SMS a quitté le codec (où elle refusait les grilles) pour la
+     demande : un code de plus de seize mille caractères n'en est pas une. */
+  {
+    const { enB64url } = await import('../js/core/codec.js');
+    const long = 'p' + enB64url(new TextEncoder().encode(JSON.stringify({ v: 1, t: 'a'.repeat(15000), p: [] })));
+    vrai('(le code d’essai dépasse seize mille caractères)', long.length > 16000);
+    verifie('un code de demande démesuré est refusé', await deballerDemande(MARQUE + long), null);
+  }
 }
 
 /* ==========================================================================

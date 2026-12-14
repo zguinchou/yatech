@@ -1143,9 +1143,19 @@ function sectionConfreres(ctx, refaire) {
        outil, il se peint ici comme ailleurs. Le faire démarrer une seconde
        fois dans un cadre isolé, en plus d'être lent, le laissait bloqué sur
        son écran d'attente — deux applications ne se partagent pas la base. */
-    const { emballer, preparerGrille } = await import('../domain/grille.js');
+    const { chargeGrille } = await import('../domain/grille.js');
     const vue = await import('./grille.js');
-    const charge = await emballer(preparerGrille(e, c));
+    const charge = await chargeGrille(e, c);
+    /* Un catalogue trop gros pour un lien : on dit pourquoi, au lieu de
+       laisser la page du confrère prétendre que le lien a été coupé. */
+    if (!charge) {
+      poser(cadreApercu, h('div.vide', [
+        icone('alerte', { taille: 30 }),
+        h('h3', 'Trop de prestations pour tenir dans un lien'),
+        h('p', TROP_LONGUE)
+      ]));
+      return;
+    }
     poser(cadreApercu, vue.peindre({ params: { charge }, apercu: true }));
   }
   rafraichirApercu();
@@ -1267,14 +1277,22 @@ function sectionConfreres(ctx, refaire) {
   ]);
 }
 
+/* Ce qu'on dit quand la grille ne tient pas dans un lien (voir `chargeGrille`). */
+const TROP_LONGUE = 'Dans « Ce qu’ils voient », décochez les familles qui ne '
+  + 'concernent pas vos confrères : le lien redeviendra assez court pour s’ouvrir chez eux.';
+
 /** Une ligne de confrère : l'état de son accès, et les gestes qui vont avec. */
 function ligneAccesPro(e, c, ctx, refaire, montrer) {
   const env = c.espacePro || {};
   const jamais = !env.envoyeLe;
 
+  /* Null quand le catalogue ne tient pas dans un lien : rien n'est copié ni
+     envoyé, et l'envoi n'est pas noté — un lien mort n'est pas un accès. */
   const fabriquer = async () => {
     const { lienGrille } = await import('../domain/grille.js');
-    return lienGrille(e, c);
+    const l = await lienGrille(e, c);
+    if (!l) messageErreur('Trop de prestations pour tenir dans un lien. ' + TROP_LONGUE);
+    return l;
   };
 
   const noter = () => maj('Accès confrère envoyé', (etat) => {
@@ -1302,6 +1320,7 @@ function ligneAccesPro(e, c, ctx, refaire, montrer) {
         type: 'button',
         onclick: async () => {
           const l = await fabriquer();
+          if (!l) return;
           const ok = await copier(l);
           noter();
           messageOk(ok ? 'Lien copié — collez-le où vous voulez' : 'Copie impossible');
@@ -1312,6 +1331,7 @@ function ligneAccesPro(e, c, ctx, refaire, montrer) {
         type: 'button',
         onclick: async (ev) => {
           const l = await fabriquer();
+          if (!l) return;
           noter();
           menuEnvoi(ev.currentTarget, {
             tel: c.tel, email: c.email,

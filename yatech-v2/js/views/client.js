@@ -554,9 +554,16 @@ function blocGrilleTarifaire(e, c) {
   const zone = h('div.pile-s');
   let lien = null;
 
+  /* Null quand le catalogue ne tient pas dans un lien : on le dit ici, au
+     garage, au lieu de copier, d'envoyer ou d'ouvrir un lien mort que le
+     confrère croirait « coupé en chemin ». */
   const fabriquer = async () => {
     if (lien) return lien;
     lien = await lienGrille(e, c);
+    if (!lien) {
+      message('Trop de prestations pour tenir dans un lien. Dans Réglages › Confrères, '
+        + 'décochez les familles qui ne concernent pas vos confrères.', { ton: 'danger', duree: 6000 });
+    }
     return lien;
   };
 
@@ -571,6 +578,7 @@ function blocGrilleTarifaire(e, c) {
         type: 'button',
         onclick: async (ev) => {
           const l = await fabriquer();
+          if (!l) return;
           const ok = await copier(l);
           message(ok ? 'Lien de son espace copié' : 'Copie impossible',
             { ton: ok ? 'ok' : 'danger' });
@@ -580,6 +588,7 @@ function blocGrilleTarifaire(e, c) {
         type: 'button',
         onclick: async (ev) => {
           const l = await fabriquer();
+          if (!l) return;
           menuEnvoi(ev.currentTarget, {
             tel: c.tel, email: c.email,
             sujet: 'Votre espace professionnel — ' + (e.reglages.raisonSociale || e.reglages.nomOutil || ''),
@@ -592,7 +601,10 @@ function blocGrilleTarifaire(e, c) {
       }, [icone('partage'), h('span', 'Envoyer')]),
       h('button.bt.bt--nu', {
         type: 'button',
-        onclick: async () => { const l = await fabriquer(); window.open(l, '_blank', 'noopener'); }
+        onclick: async () => {
+          const l = await fabriquer();
+          if (l) window.open(l, '_blank', 'noopener');
+        }
       }, [icone('oeil'), h('span', 'Voir ce qu’il verra')])
     ])
   ]);

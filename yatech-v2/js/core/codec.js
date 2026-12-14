@@ -86,13 +86,26 @@ export async function emballer(objet) {
     : 'p' + enB64url(brut);
 }
 
+/*
+ * La borne du codec est celle d'une ADRESSE, pas d'un SMS.
+ *
+ * La grille voyage dans un lien, et un catalogue de reprogrammation décliné
+ * par modèle dépasse vite seize mille caractères — surtout sans compression
+ * (charge « p », un vieux navigateur) : deux cents prestations suffisaient.
+ * La page du confrère répondait alors « coupé en chemin » à un lien intact.
+ * La borne courte, celle du SMS, vit dans `deballerDemande`, le seul endroit
+ * où elle a un sens.
+ *
+ * Ici, elle ne sert qu'à ne pas décoder du base64 sans fin : la bombe de
+ * compression est arrêtée par PLAFOND_DEPLIE, qui devient la vraie limite
+ * d'une grille compressée (environ dix mille prestations).
+ */
+export const PLAFOND_CHARGE = 200000;
+
 /** Déballe ce qu'`emballer` a produit. Rend null si ce n'en est pas. */
 export async function deballer(charge) {
   const t = String(charge || '').trim();
-  /* Une charge se colle dans un SMS : au-delà de quelques milliers de
-     caractères, ce n'est plus une grille ni une demande. La borne du haut
-     coûte une comparaison et évite de dérouler du gzip étranger pour rien. */
-  if (t.length < 2 || t.length > 16000) return null;
+  if (t.length < 2 || t.length > PLAFOND_CHARGE) return null;
   try {
     const octets = deB64url(t.slice(1));
     const brut = t[0] === 'z' ? await decomprimer(octets) : octets;
