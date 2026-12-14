@@ -14,10 +14,12 @@
 import { S } from '../js/core/store.js';
 import * as act from '../js/domain/actions.js';
 import * as lit from '../js/domain/selecteurs.js';
-import { totaux } from '../js/domain/calculs.js';
+import { totaux, contexte, contexteDe } from '../js/domain/calculs.js';
 import { ficheCalculateur, calculateursConnus, conseilAcces, cleCalculateur,
-  controlesManquants, ecritDansLeBoitier, programmesFrequents } from '../js/domain/calculateurs.js';
-import { neuf, normaliser, nouveauClient, nouveauVehicule, nouvellePiece } from '../js/domain/schema.js';
+  controlesManquants, ecritDansLeBoitier, programmesFrequents,
+  programmesNonFactures } from '../js/domain/calculateurs.js';
+import { neuf, normaliser, nouveauClient, nouveauVehicule, nouvellePiece,
+  nouvellePrestation, nouvelleLigne } from '../js/domain/schema.js';
 
 let passes = 0, echecs = 0;
 const groupes = [];
@@ -558,6 +560,115 @@ groupe('Le ménage n’emporte pas le travail en cours', ({ client, vehicule }) 
   verifie('le vieux dossier rendu est archivé', bilan.dossiers, 1);
   faux('le dossier en cours n’est pas archivé', lit.dossier(S.etat, enCours.id).archive);
   vrai('le vieux, si', lit.dossier(S.etat, vieux.id).archive);
+});
+
+/* ==========================================================================
+   L'ÉLECTRONIQUE ET LA TVA FIGÉE
+   ========================================================================== */
+
+groupe('La franchise d’un document figé par la v2-15 survit à la mise à jour', () => {
+  /* La v2-15 figeait les documents partis d'un garage en franchise à 0 %,
+     sans `tvaFranchise` : « figé à 0 » voulait dire « en franchise ». Le champ
+     absent devenait `false`, la facture passait assujettie, perdait la mention
+     293 B et taxait sa ligne à 5,5 % : soldée, elle redevenait due. */
+  const ligne = { id: 'l1', type: 'piece', libelle: 'Filtre', qte: 1, prixHT: 100, tva: 5.5 };
+  const e = normaliser({
+    version: 3,
+    reglages: { tvaApplicable: false },
+    factures: [
+      { id: 'f1', numero: 'F-0142', statut: 'reglee', tauxTva: 0, emiseLe: 1,
+        lignes: [ligne], reglements: [{ id: 'r1', montant: 100 }] },
+      /* La même, déjà réécrite par la version qui écrivait `false`. */
+      { id: 'f2', numero: 'F-0143', statut: 'reglee', tauxTva: 0, tvaFranchise: false, emiseLe: 1,
+        lignes: [ligne], reglements: [{ id: 'r2', montant: 100 }] },
+      /* Une facture assujettie à 20 % ne bouge pas. */
+      { id: 'f3', numero: 'F-0144', statut: 'emise', tauxTva: 20, emiseLe: 1,
+        lignes: [ligne], reglements: [] }
+    ],
+    devis: [{ id: 'd1', numero: 'D-0042', statut: 'envoye', tauxTva: 0, lignes: [ligne] }]
+  });
+  const [f1, f2, f3] = e.factures;
+  const ctx = contexte(e.reglages);
+  verifie('la facture de la v2-15 reste en franchise', f1.tvaFranchise, true);
+  verifie('donc la mention 293 B s’imprime', contexteDe(f1, ctx).tvaApplicable, false);
+  verifie('et la facture soldée reste soldée', totaux(f1, ctx).reste, 0);
+  verifie('celle déjà réécrite est rattrapée', f2.tvaFranchise, true);
+  verifie('le devis aussi', e.devis[0].tvaFranchise, true);
+  verifie('une facture à 20 % reste assujettie', f3.tvaFranchise, false);
+  verifie('le modèle est enregistré', e.version, 4);
+
+  /* Le rattrapage ne repasse pas : après le modèle 4, « 0 % assujetti » est un
+     choix, et on le respecte. */
+  const apres = normaliser({ version: 4, factures: [
+    { id: 'f9', statut: 'emise', tauxTva: 0, tvaFranchise: false, lignes: [], reglements: [] }] });
+  verifie('un 0 % assujetti d’après le modèle 4 le reste', apres.factures[0].tvaFranchise, false);
+});
+
+/** Un catalogue d'essai, pour les programmes du boîtier. */
+const prestationEssai = (o) => Object.assign(nouvellePrestation(o), { actif: o.actif !== false });
+const lignePosee = (p) => nouvelleLigne({ type: p.type, libelle: p.libelle, ref: p.code, qte: 1,
+  prixHT: p.prixHT, prestationId: p.id });
+const bilanElectro = (prestations, programmes, lignes) => {
+  const r = programmesNonFactures({ prestations, factures: [], dossiers: [],
+    interventions: [{ id: 'i1', dossierId: 'd1', etat: 'ok', modifications: programmes }] },
+  { id: 'd1', lignes }, contexte({}));
+  return {
+    manquants: r.manquants.map(m => m.prestation.code + ' ' + m.prix),
+    aTrancher: r.aTrancher.map(x => x.nom + ' : ' + x.enConcurrence.map(p => p.code).join(' ou ')),
+    sansTarif: r.sansTarif.map(x => x.nom)
+  };
+};
+
+groupe('Un pack au catalogue ne fait pas taire l’alerte', () => {
+  /* L'écran Tarifs conseille de déclarer un « Pack Stage 1 + décata ». La clé
+     Stage 1 avait alors deux déclarantes, on refusait de choisir, et plus
+     aucun Stage 1 oublié n'était signalé. */
+  const rep01 = prestationEssai({ code: 'REP-01', libelle: 'Stage 1', type: 'electro', prixHT: 390, modifs: ['stage1'] });
+  const rep08 = prestationEssai({ code: 'REP-08', libelle: 'Retrait catalyseur / sonde lambda', type: 'electro', prixHT: 250, modifs: ['cata', 'lambda'] });
+  const pack = prestationEssai({ code: 'PCK-01', libelle: 'Pack Stage 1 + décata', type: 'forfait', prixHT: 560, modifs: ['stage1', 'cata'] });
+  const cat = [rep01, rep08, pack];
+
+  verifie('un Stage 1 seul réclame REP-01, pas le pack',
+    bilanElectro(cat, ['stage1'], []).manquants, ['REP-01 390']);
+  verifie('un Stage 1 + décata réclame le pack, une seule ligne',
+    bilanElectro(cat, ['stage1', 'cata'], []).manquants, ['PCK-01 560']);
+  verifie('le pack posé éteint le Stage 1 seul',
+    bilanElectro(cat, ['stage1'], [lignePosee(pack)]).manquants, []);
+  verifie('et le Stage 1 + décata',
+    bilanElectro(cat, ['stage1', 'cata'], [lignePosee(pack)]).manquants, []);
+  /* REP-08 seule facture la sonde : elle sera posée, donc le pack qui
+     facturerait aussi le catalyseur est écarté. */
+  verifie('Stage 1 + décata + lambda : REP-01 et REP-08, pas le catalyseur deux fois',
+    bilanElectro(cat, ['stage1', 'cata', 'lambda'], []).manquants, ['REP-01 390', 'REP-08 250']);
+  /* Le pack posé couvre le catalyseur : REP-08 pour la sonde le facturerait
+     une seconde fois. Une alerte muette plutôt qu'une facture en double. */
+  verifie('pack posé, lambda en plus : pas de seconde ligne catalyseur',
+    bilanElectro(cat, ['stage1', 'cata', 'lambda'], [lignePosee(pack)]).manquants, []);
+  const egalite = bilanElectro(cat, ['cata'], []);
+  verifie('une vraie égalité est à trancher, dans l’alerte',
+    egalite.aTrancher, ['Catalyseur : REP-08 ou PCK-01']);
+  verifie('et pas rangée parmi les programmes sans tarif', egalite.sansTarif, []);
+
+  /* Deux prestations seules à déclarer leur programme, qui se recouvrent :
+     les poser toutes deux facturait le catalyseur deux fois. */
+  const x = prestationEssai({ code: 'X', libelle: 'X', type: 'forfait', prixHT: 500, modifs: ['stage1', 'cata'] });
+  const y = prestationEssai({ code: 'Y', libelle: 'Y', type: 'forfait', prixHT: 300, modifs: ['cata', 'lambda'] });
+  verifie('deux prestations qui se recouvrent ne sont pas posées',
+    bilanElectro([x, y], ['stage1', 'cata', 'lambda'], []).manquants, []);
+});
+
+groupe('Une ligne posée reste facturée quand sa prestation quitte le catalogue', () => {
+  /* Lundi REP-06 « Retrait FAP / DPF » est posée ; mardi le garage arrête de
+     vendre le FAP seul. La ligne ne comptait plus, et le bouton posait le
+     pack FAP + EGR : le FAP facturé deux fois, un EGR jamais fait facturé. */
+  for (const variante of ['désactivée', 'supprimée', 'sans déclaration']) {
+    const rep06 = prestationEssai({ code: 'REP-06', libelle: 'Retrait FAP / DPF', type: 'electro', prixHT: 290,
+      modifs: variante === 'sans déclaration' ? [] : ['fap'], actif: variante === 'sans déclaration' });
+    const pack = prestationEssai({ code: 'PCK-02', libelle: 'Pack dépollution FAP + EGR', type: 'forfait', prixHT: 450, modifs: ['fap', 'egr'] });
+    const catalogue = variante === 'supprimée' ? [pack] : [rep06, pack];
+    verifie('REP-06 ' + variante + ' : le pack n’est pas reproposé',
+      bilanElectro(catalogue, ['fap'], [lignePosee(rep06)]).manquants, []);
+  }
 });
 
 /* ==========================================================================

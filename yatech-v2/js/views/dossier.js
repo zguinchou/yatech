@@ -624,7 +624,7 @@ function panneauElectronique(e, d, refaire) {
   if (!interventions.length) return null;
 
   const ctx = lit.prixDe(e, d.clientId);
-  const { manquants, sansTarif, total } = programmesNonFactures(e, d, ctx);
+  const { manquants, aTrancher, sansTarif, total } = programmesNonFactures(e, d, ctx);
   const programmes = programmesDuDossier(e, d, ctx);
 
   /* La facture, si elle existe, décide de ce qu'on peut encore faire. Les
@@ -666,19 +666,37 @@ function panneauElectronique(e, d, refaire) {
       h('span.compte', String(interventions.length))
     ]),
 
-    /* --- l'alerte, en premier : c'est elle qu'on doit voir --------------- */
-    manquants.length ? h('div.panneau__corps.pile-s', [
+    /* --- l'alerte, en premier : c'est elle qu'on doit voir ---------------
+       Un programme que plusieurs prestations déclarent facturer, sans que le
+       dossier permette de choisir, est AUSSI de l'argent qui manque : il a
+       sa place ici, sans prix ni bouton. Relégué en gris parmi les
+       programmes « normalement compris dans une autre ligne », il faisait
+       taire l'alerte dès que le garage créait son pack. */
+    manquants.length || aTrancher.length ? h('div.panneau__corps.pile-s', [
       h('div.bandeau.bandeau--alerte', [
         icone('alerte'),
         h('div.grandit.pile-s', [
-          h('div.gras', pluriel(manquants.length, 'prestation programmée',
+          manquants.length ? h('div.gras', pluriel(manquants.length, 'prestation programmée',
             'prestations programmées') + ' et absente'
             + (manquants.length > 1 ? 's' : '') + ' de '
-            + (facture ? 'la facture ' + (facture.numero || '') : 'ses lignes')),
-          h('div.rang-s.enroule', manquants.map(m => h('span.pastille.pastille--alerte.pastille--sans-point',
-            m.noms.join(' + ') + ' · ' + fmt.euros(m.prix, { sansCentimes: true })))),
-          h('div.petit', 'Soit ' + fmt.euros(total) + ' HT qui ne partiront pas sur la facture. '
-            + 'Vérifiez : s’ils sont compris dans une autre ligne, il n’y a rien à faire.')
+            + (facture ? 'la facture ' + (facture.numero || '') : 'ses lignes')) : null,
+          manquants.length ? h('div.rang-s.enroule', manquants.map(m => h('span.pastille.pastille--alerte.pastille--sans-point',
+            m.noms.join(' + ') + ' · ' + fmt.euros(m.prix, { sansCentimes: true })))) : null,
+          manquants.length ? h('div.petit', 'Soit ' + fmt.euros(total) + ' HT qui ne partiront pas sur la facture. '
+            + 'Vérifiez : s’ils sont compris dans une autre ligne, il n’y a rien à faire.') : null,
+          /* Les noms et pas seulement les codes : le code est facultatif dans
+             les Tarifs. Et pas de renvoi aux Tarifs : il n'y a rien à y
+             régler, c'est un choix propre à ce dossier. */
+          aTrancher.length ? h('div.pile-s', [
+            h('div.gras', pluriel(aTrancher.length, 'programme absent', 'programmes absents')
+              + ' de ' + (facture ? 'la facture ' + (facture.numero || '') : 'ses lignes')
+              + ', que plusieurs prestations facturent :'),
+            ...aTrancher.map(x => h('div.petit', x.nom + ' : '
+              + x.enConcurrence.map(p => p.libelle + (p.code ? ' (' + p.code + ')' : '')).join(' ou ')
+              + ' ?')),
+            h('div.petit', 'L’outil ne choisit pas à votre place : ajoutez celle qui correspond '
+              + 'au travail fait.')
+          ]) : null
         ]),
         /* Trois situations, trois réponses. La facture est partie : on ne
            touche à rien et on dit la vérité. Elle est préparée : c'est elle
@@ -721,11 +739,13 @@ function panneauElectronique(e, d, refaire) {
       h('div.petit.majuscule.faible', 'Programmé sur ce dossier'),
       programmes.length
         ? h('div.rang-s.enroule', programmes.map(p => h('span.pastille'
-            + (p.facture ? '.pastille--ok' : (p.prestation ? '.pastille--alerte' : ''))
+            + (p.facture ? '.pastille--ok'
+              : (p.prestation || p.enConcurrence.length ? '.pastille--alerte' : ''))
             + '.pastille--sans-point', {
             title: p.facture ? 'Sur une ligne du dossier'
               : (p.prestation ? 'Absent des lignes — ' + fmt.euros(p.prix) + ' HT au catalogue'
-                : 'Aucune prestation du catalogue ne le facture')
+                : (p.enConcurrence.length ? 'Absent des lignes — plusieurs prestations le facturent'
+                  : 'Aucune prestation du catalogue ne le facture'))
           }, p.nom + (p.route ? '' : ' ⚠'))))
         : h('div.petit.faible', 'Aucune modification enregistrée.'),
       sansTarif.length ? h('div.minus.tres-faible',
