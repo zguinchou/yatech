@@ -77,7 +77,7 @@ export function peindre(ctx) {
   const zoneListe = h('div');
   /* Deux mille clients peints en entier font trente-sept mille nœuds dans la
      page, refaits à chaque lettre tapée. On en montre un paquet. */
-  const plafond = plafonneur(200, 300);
+  const plafond = plafonneur(200, 300, { nom: 'client', masculin: true });
 
   /* Ces trois tables coûtent chacune un parcours complet des dossiers, des
      véhicules et des factures. On les monte une fois par peinture : sans

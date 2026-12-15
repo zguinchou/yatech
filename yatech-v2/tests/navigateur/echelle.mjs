@@ -91,6 +91,44 @@ try {
       vu.vide ? 'écran vide' : (vu.noeuds > NOEUDS_MAX ? 'trop de nœuds' : ''));
   }
 
+  /* Le pied nomme ce qu'il cache et s'accorde avec : un texte unique au
+     féminin écrivait « 1800 de plus ne sont pas affichées » sous les
+     clients. */
+  b.groupe('Le pied de liste dit juste ce qu’il cache');
+  for (const [route, attendu] of [
+    ['/clients', /\d+ clients de plus ne sont pas affichés —/],
+    ['/vehicules', /\d+ véhicules de plus ne sont pas affichés —/],
+    ['/factures', /\d+ factures de plus ne sont pas affichées —/]]) {
+    await aller(banc, route);
+    const texte = await page.evaluate(() =>
+      (document.querySelector('#app .panneau__pied') || {}).innerText || '');
+    b.dit(attendu.test(texte.replace(/\s+/g, ' ')), route + ' — ' + texte.split('\n')[0]);
+  }
+
+  /* « En voir plus » repeint la liste et détruit le bouton qu'on venait
+     d'actionner. Le focus retombait sur la page, et le Tab suivant remontait
+     tout en haut : on perdait l'endroit où l'on lisait. Il doit aller sur la
+     première ligne nouvellement peinte, sans faire défiler. */
+  b.groupe('Au clavier, « En voir plus » garde l’endroit où l’on lit');
+  for (const route of ['/clients', '/stock']) {
+    await aller(banc, route);
+    const bouton = page.locator('#app .panneau__pied button', { hasText: /En voir/ }).first();
+    await bouton.focus();
+    const avant = await page.evaluate(() => ({
+      lignes: document.querySelectorAll('#app tbody tr').length, y: Math.round(scrollY)
+    }));
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    const apres = await page.evaluate(() => {
+      const a = document.activeElement;
+      const lignes = Array.from(document.querySelectorAll('#app tbody tr'));
+      return { rang: lignes.indexOf(a), lignes: lignes.length, y: Math.round(scrollY) };
+    });
+    b.dit(apres.lignes > avant.lignes && apres.rang === avant.lignes && apres.y > 0,
+      route + ' — le focus est sur la première ligne nouvelle',
+      'ligne ' + apres.rang + ' sur ' + apres.lignes + ' (attendu ' + avant.lignes + '), y=' + apres.y);
+  }
+
   b.groupe('Mais tout reste atteignable');
   await aller(banc, '/clients');
   const pied = page.locator('#app button', { hasText: /Tout afficher/ }).first();
@@ -122,6 +160,40 @@ try {
   await page.waitForTimeout(700);
   const trouve2 = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
   b.dit(/2999/.test(trouve2), 'la 3000e pièce aussi', trouve2.slice(0, 80));
+
+  /* La vue « Par emplacement » est le plan des étagères : un plafond y
+     coupait la fin du tri — les pièces non rangées, que ce plan met en tête —
+     et faisait disparaître des rayons entiers, en mentant sur leurs comptes. */
+  b.groupe('Le plan des étagères montre tous les rayons');
+  await page.evaluate(async () => {
+    const { maj, ecrireMaintenant } = await import('/js/core/store.js');
+    const sch = await import('/js/domain/schema.js');
+    maj('Essai : pièces non rangées', (e) => {
+      for (let i = 0; i < 30; i++) {
+        e.pieces.push(sch.nouvellePiece({ ref: 'NR-' + i, libelle: 'Non rangée ' + i, emplacement: '', qte: 1 }));
+      }
+    });
+    await ecrireMaintenant();
+  });
+  /* On repasse par l'accueil : la recherche « REF-2999 » d'au-dessus ne
+     doit pas rester posée sur le stock. */
+  await aller(banc, '/');
+  await aller(banc, '/stock');
+  await page.locator('#app .segments button', { hasText: 'Par emplacement' }).click();
+  await page.waitForTimeout(700);
+  const plan = await page.evaluate(() => ({
+    tetes: Array.from(document.querySelectorAll('#app .rayon__tete'))
+      .map(x => x.innerText.replace(/\s+/g, ' ').trim()),
+    pied: !!document.querySelector('#app .panneau__pied'),
+    noeuds: document.getElementById('app').querySelectorAll('*').length
+  }));
+  const essai = plan.tetes.filter(t => /^RAYON R\d+ /i.test(t)
+    && Number(t.match(/R(\d+)/i)[1]) < 40);
+  b.dit(/^NON RANGÉES 30\b/i.test(plan.tetes[0] || ''),
+    'les 30 pièces non rangées sont en tête', plan.tetes[0] || 'aucun bloc');
+  b.dit(essai.length >= 40, 'les quarante rayons sont là', essai.length + ' rayons');
+  b.dit(!plan.pied, 'pas de pied « en voir plus » sous un plan d’étagères');
+  b.dit(plan.noeuds <= NOEUDS_MAX, 'et le plan reste léger', plan.noeuds + ' nœuds');
 
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur un garage de cinq ans');

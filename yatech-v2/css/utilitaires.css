@@ -155,8 +155,19 @@
      tout ce qui n'est pas marqué .bt--s. Les raccourcis de l'accueil, « ce
      qu'on fait dix fois par jour », en font partie. Les .bt--s restent à 38 :
      posés dans une ligne de liste de 56 px, c'est la ligne qui rattrape le
-     geste, et les gonfler ferait tenir deux fois moins de dossiers à l'écran. */
-  .bt:not(.bt--s) { min-height: 44px; }
+     geste, et les gonfler ferait tenir deux fois moins de dossiers à l'écran.
+     C'est un PLANCHER : les formats plus grands (.bt--l à 46, .bt--pouce à
+     52, faits pour le gant) en sont exclus. Le :not() compte comme une
+     classe, et sans ces exclusions la règle battait leur taille et les
+     ramenait à 44 — justement sur les appareils tactiles. */
+  .bt:not(.bt--s):not(.bt--l):not(.bt--pouce) { min-height: 44px; }
+
+  /* Pour la même raison, la règle ci-dessus écrasait les 46 px que le pied de
+     modale reçoit sur téléphone (composants.css). On les lui rend ici, après
+     elle et avec une spécificité au moins égale à la sienne. */
+  @media (max-width: 700px) {
+    .modale__pied .bt:not(.bt--s):not(.bt--l) { min-height: 46px; }
+  }
 
   /* Les boutons sans texte sont les plus durs à viser : rien à lire pour
      corriger son geste, et ils vivent souvent dans un coin de l'écran, là où
@@ -165,7 +176,7 @@
      liste serrée, gardent 38 : la ligne entière fait 56 et sert de garde-fou.
      Ceux de la barre du haut — menu, recherche, alertes, compte — sont les
      quatre plus sollicités de l'outil : ils passent à 44 carré. */
-  .bt--icone:not(.bt--s) { width: 44px; min-height: 44px; }
+  .bt--icone:not(.bt--s):not(.bt--l) { width: 44px; min-height: 44px; }
   .barre__outils .bt, .barre .bt--icone { min-width: 44px; min-height: 44px; }
 
   .recherche__vider { width: 38px; height: 38px; right: 3px; }

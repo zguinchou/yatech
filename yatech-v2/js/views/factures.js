@@ -69,7 +69,7 @@ export function peindre(ctx) {
   /* Deux mille factures peintes en entier font cinquante-quatre mille nœuds
      dans la page. On en montre un paquet : la plus récente est en haut, et
      c'est celle dont on parle au téléphone. */
-  const plafond = plafonneur(150, 250);
+  const plafond = plafonneur(150, 250, { nom: 'facture' });
 
   /* Les totaux d'une facture coûtent une boucle sur ses lignes. On les calcule
      une fois par peinture, pas à chaque frappe dans la barre de recherche. */
