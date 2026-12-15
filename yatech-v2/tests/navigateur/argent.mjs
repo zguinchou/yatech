@@ -143,6 +143,124 @@ try {
       'en disant ce qu’il y a à faire');
   }
 
+  /* --- 3. l'acompte de la v1 survit à un avenant ------------------------- */
+  /* Le client laisse 500 € à la signature de la v1 ; au démontage, il faut
+     un avenant. La v2 repart avec un acompte à zéro, par les DEUX boutons qui
+     la créent : la facture ne doit pas oublier les 500 € pour autant. */
+  b.groupe('Un acompte demandé en v1 survit à l’avenant');
+  const chemins = [
+    { nom: '« Nouvelle version » du devis accepté', depuis: (v1) => '/devis/' + v1.id,
+      bouton: () => page.locator('.bandeau button', { hasText: 'Nouvelle version' }) },
+    { nom: '« Créer un devis » du dossier', depuis: (v1) => '/dossier/' + v1.dossierId + '?onglet=facturation',
+      bouton: () => page.locator('button', { hasText: 'Créer un devis' }) }
+  ];
+  for (const chemin of chemins) {
+    const v1 = await page.evaluate(async () => {
+      const { S, ecrireMaintenant } = await import('/js/core/store.js');
+      const act = await import('/js/domain/actions.js');
+      const e = S.etat;
+      const d = (e.dossiers || []).find(x => (x.lignes || []).length && !x.factureId
+        && !(e.devis || []).some(v => v.dossierId === x.id));
+      if (!d) return { souci: 'aucun dossier sans devis' };
+      const dv = act.creerDevis(d.id, { acompte: 500 });
+      act.envoyerDevis(dv.id);
+      act.accepterDevis(dv.id);
+      await ecrireMaintenant();
+      return { id: dv.id, dossierId: d.id };
+    });
+    b.dit(!v1.souci, 'un dossier pour ' + chemin.nom, v1.souci || '');
+    if (v1.souci) continue;
+
+    await aller(banc, '/accueil');
+    await aller(banc, chemin.depuis(v1));
+    await chemin.bouton().first().click();
+    await page.waitForTimeout(400);
+    const v2id = decodeURIComponent(page.url().split('#/devis/')[1] || '');
+    const v2 = await page.evaluate(async ([id, v1id]) => {
+      const { S, ecrireMaintenant } = await import('/js/core/store.js');
+      const act = await import('/js/domain/actions.js');
+      const dv = S.etat.devis.find(x => x.id === id);
+      if (!dv || dv.id === v1id) return { souci: 'pas de v2 ouverte' };
+      act.envoyerDevis(id);
+      act.accepterDevis(id);
+      await ecrireMaintenant();
+      return { version: dv.version, acompte: dv.acompte };
+    }, [v2id, v1.id]);
+    b.dit(!v2.souci && v2.version === 2, chemin.nom + ' ouvre une v2',
+      v2.souci || 'version ' + v2.version);
+    if (v2.souci) continue;
+
+    await aller(banc, '/accueil');
+    await aller(banc, '/devis/' + v2id);
+    await page.locator('button', { hasText: 'Préparer la facture' }).first().click();
+    await page.waitForTimeout(500);
+    const f = await page.evaluate(async (dossierId) => {
+      const { S } = await import('/js/core/store.js');
+      const lit = await import('/js/domain/selecteurs.js');
+      const d = lit.dossier(S.etat, dossierId);
+      const fa = d && d.factureId ? lit.facture(S.etat, d.factureId) : null;
+      return fa ? { demande: fa.acompteDemande, devisId: fa.devisId } : { souci: 'pas de facture' };
+    }, v1.dossierId);
+    b.dit(f.demande === 500, 'après ' + chemin.nom + ', la facture se souvient des 500 € de la v1',
+      f.souci || 'acompte demandé : ' + f.demande);
+    b.dit(f.devisId === v2id, 'et reste rattachée au dernier devis signé', String(f.devisId));
+    const vu = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
+    b.dit(/Acompte de 500,00/.test(vu), 'et la fiche le rappelle', vu.slice(0, 100));
+  }
+
+  /* --- 4. une facture soldée sous l'acompte ne réclame plus rien -------- */
+  /* Devis avec un acompte, puis la facture finit plus bas (une pièce
+     d'origine réutilisée) : payée en entier, elle est soldée. Le rappel
+     restait pourtant, et invitait à réclamer la différence. */
+  b.groupe('Une facture soldée sous l’acompte ne réclame plus rien');
+  const sous = await page.evaluate(async () => {
+    const { S, ecrireMaintenant } = await import('/js/core/store.js');
+    const act = await import('/js/domain/actions.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const { totaux } = await import('/js/domain/calculs.js');
+    const e = S.etat;
+    const d = (e.dossiers || []).find(x => (x.lignes || []).length && !x.factureId
+      && !(e.devis || []).some(v => v.dossierId === x.id));
+    if (!d) return { souci: 'aucun dossier sans devis' };
+    const ttc = totaux(d, lit.prixDe(e, d.clientId)).ttc;
+    const acompte = Math.round((ttc + 120) * 100) / 100;
+    const dv = act.creerDevis(d.id, { acompte });
+    act.envoyerDevis(dv.id);
+    act.accepterDevis(dv.id);
+    const f = act.creerFacture(d.id);
+    act.emettreFacture(f.id);
+    await ecrireMaintenant();
+    return { id: f.id, acompte, demande: lit.facture(S.etat, f.id).acompteDemande };
+  });
+  b.dit(!sous.souci, 'le garage a un dossier pour l’essai', sous.souci || '');
+  if (!sous.souci) {
+    const panneau = () => page.locator('.panneau', { hasText: 'Règlements' }).first();
+    await aller(banc, '/facture/' + sous.id);
+    let vu = (await panneau().innerText()).replace(/\s+/g, ' ');
+    b.dit(/Acompte de/.test(vu), 'tant que rien n’est encaissé, l’acompte se rappelle', vu.slice(0, 120));
+
+    const t = await page.evaluate(async (id) => {
+      const { S, ecrireMaintenant } = await import('/js/core/store.js');
+      const act = await import('/js/domain/actions.js');
+      const lit = await import('/js/domain/selecteurs.js');
+      const { totaux } = await import('/js/domain/calculs.js');
+      const fa = lit.facture(S.etat, id);
+      act.encaisser(id, totaux(fa, lit.prixDe(S.etat, fa.clientId)).ttc, 'cb', 'tout payé');
+      await ecrireMaintenant();
+      const ff = lit.facture(S.etat, id);
+      return { statut: ff.statut, ttc: totaux(ff, lit.prixDe(S.etat, ff.clientId)).ttc };
+    }, sous.id);
+    b.dit(t.statut === 'reglee' && t.ttc < sous.demande,
+      'la facture payée en entier est réglée, sous l’acompte demandé',
+      t.statut + ' · ' + t.ttc + ' < ' + sous.demande);
+
+    await aller(banc, '/accueil');
+    await aller(banc, '/facture/' + sous.id);
+    vu = (await panneau().innerText()).replace(/\s+/g, ' ');
+    b.dit(/soldée/.test(vu), 'elle se dit soldée', vu.slice(0, 120));
+    b.dit(!/Acompte de/.test(vu), 'et ne rappelle plus d’acompte à réclamer', vu.slice(0, 200));
+  }
+
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur l’ensemble');
 

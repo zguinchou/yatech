@@ -570,8 +570,22 @@ export function creerFacture(dossierId, champs) {
        signé, et c'est ce qu'on doit pouvoir lui remontrer. On le cherche
        AVANT de fabriquer la facture, parce qu'il porte une chose qu'elle doit
        savoir : l'acompte qui avait été demandé. */
-    const accepte = (e.devis || []).filter(x => x.dossierId === d.id && x.statut === 'accepte')
+    const acceptes = (e.devis || []).filter(x => x.dossierId === d.id && x.statut === 'accepte');
+    const accepte = acceptes.slice()
       .sort((a, b) => (b.repondeLe || 0) - (a.repondeLe || 0))[0];
+
+    /* Mais l'acompte ne se lit pas sur ce seul dernier devis. Un avenant
+       (« Nouvelle version », ou « Créer un devis » depuis le dossier) repart
+       avec un acompte à zéro : la facture oubliait alors les 500 € laissés à
+       la signature de la v1, et rien ne les rappelait. On retient donc le PLUS
+       GRAND acompte des versions acceptées, pas leur somme : l'acompte d'un
+       devis est le total demandé pour ce document (l'impression le déduit de
+       son total), et une version tirée d'un brouillon le recopie — l'ajouter
+       le compterait deux fois. Un complément se saisit donc en nouveau total
+       sur la v2. Revers assumé : une v2 remise à zéro exprès ne fait pas
+       taire la v1 ; ce n'est qu'un rappel, qui s'éteint dès que les
+       règlements le couvrent. */
+    const acompteDemande = acceptes.reduce((m, x) => Math.max(m, nombre(x.acompte, 0)), 0);
 
     const f = nouvelleFacture(Object.assign({
       numero: prochainNumero(e, 'facture'),
@@ -582,7 +596,7 @@ export function creerFacture(dossierId, champs) {
       remiseGlobale: d.remiseGlobale,
       statut: 'attente',
       echeanceLe: plusJours(Date.now(), nombre(r.delaiPaiement, 30)),
-      acompteDemande: accepte ? nombre(accepte.acompte, 0) : 0
+      acompteDemande
     }, champs));
 
     if (accepte) f.devisId = accepte.id;
