@@ -24,7 +24,7 @@
 
 import { id, copie, plaqueNue } from '../core/util.js';
 
-export const VERSION_MODELE = 3;
+export const VERSION_MODELE = 4;
 
 /* ==========================================================================
    VOCABULAIRES
@@ -1008,7 +1008,7 @@ export function normaliser(e) {
     if (d.statut === 'envoye' && d.valableJusquau && d.valableJusquau < Date.now()) {
       d.statut = 'expire';
     }
-    normaliserTva(d);
+    normaliserTva(d, versionLue);
   });
 
   e.factures.forEach(f => {
@@ -1018,7 +1018,7 @@ export function normaliser(e) {
     f.reglements = tableauDeFiches(f.reglements);
     f.lignes.forEach(l => normaliserLigne(l));
     if (typeof f.acompteDemande !== 'number') f.acompteDemande = 0;
-    normaliserTva(f);
+    normaliserTva(f, versionLue);
   });
 
   /* --- le stock ------------------------------------------------------------ */
@@ -1132,14 +1132,35 @@ export function normaliser(e) {
  * quelqu'un touche au réglage, et c'est ce geste-là qui le fige juste.
  *
  * Reste à garantir le TYPE des deux champs : une sauvegarde bricolée à la main
- * ne doit pas faire passer une chaîne pour un taux.
+ * ne doit pas faire passer une chaîne pour un taux. Et à relire juste ce que
+ * la v2-15 a figé sans dire la franchise (ci-dessous).
  */
-function normaliserTva(doc) {
+function normaliserTva(doc, versionLue) {
   if (doc.tauxTva !== null && doc.tauxTva !== undefined
       && (typeof doc.tauxTva !== 'number' || !isFinite(doc.tauxTva))) {
     doc.tauxTva = null;
   }
-  if (typeof doc.tvaFranchise !== 'boolean') doc.tvaFranchise = false;
+  /* UN DOCUMENT FIGÉ SANS `tvaFranchise` L'A ÉTÉ PAR LA v2-15, et là-bas
+     « figé à 0 » voulait dire « en franchise » : c'est ainsi que le relisait
+     le calcul de l'époque. Remplacer le champ absent par `false`, comme le
+     faisait une version précédente, rendait assujetti chaque devis et chaque
+     facture déjà partis d'un garage en franchise : la réimpression perdait la
+     mention de l'article 293 B, qui est obligatoire, et le premier
+     enregistrement rendait la perte définitive.
+     Un document neuf porte le champ dès sa création, et avant la v2-15 rien
+     n'était figé : seul l'héritage de la v2-15 passe ici. La seule erreur
+     possible — un garage assujetti dont le réglage était à 0 % sous la
+     v2-15 — est négligeable devant une mention légale perdue partout. */
+  if (typeof doc.tvaFranchise !== 'boolean') doc.tvaFranchise = doc.tauxTva === 0;
+  /* Modèle 4 : le rattrapage des bases que cette version précédente a déjà
+     réécrites. Depuis, un document figé à 0 % porte toujours sa franchise ; un
+     « 0 % assujetti » venu d'avant le modèle 4 est donc un document de la
+     v2-15 qui a perdu la sienne. Factures et devis, sans regarder les taux
+     propres des lignes : c'est justement là que l'argent change. Une fois,
+     la version est enregistrée avec les données. */
+  if (versionLue > 0 && versionLue < 4 && doc.tauxTva === 0 && doc.tvaFranchise === false) {
+    doc.tvaFranchise = true;
+  }
 }
 
 function normaliserLigne(l) {

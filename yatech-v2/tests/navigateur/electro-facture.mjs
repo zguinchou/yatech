@@ -449,6 +449,210 @@ try {
     await page.waitForTimeout(450);
   }
 
+  /* ======================================================================
+     UN PACK AU CATALOGUE, UNE PRESTATION QUI EN SORT
+     ====================================================================== */
+  await page.evaluate(async () => {
+    const { remplacer } = await import('/js/core/store.js');
+    const { jeuDemo } = await import('/js/domain/demo.js');
+    const { normaliser } = await import('/js/domain/schema.js');
+    remplacer(jeuDemo(), { normaliser });
+  });
+  await page.waitForTimeout(300);
+
+  /** Des dossiers sans facture ni intervention, vidés de leurs lignes. */
+  const dossiersLibres = (n) => page.evaluate(async (n) => {
+    const { S, maj } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    const ids = (S.etat.dossiers || []).filter(x => !x.factureId && !x.archive
+      && !lit.interventionsDuDossier(S.etat, x.id).length).slice(0, n).map(x => x.id);
+    maj('Essai : dossiers vidés', (etat) => {
+      for (const d of etat.dossiers) if (ids.includes(d.id)) d.lignes = [];
+    });
+    return ids;
+  }, n);
+  const lignesDe = (id) => page.evaluate(async (id) => {
+    const { S } = await import('/js/core/store.js');
+    const lit = await import('/js/domain/selecteurs.js');
+    return (lit.dossier(S.etat, id).lignes || []).map(l => l.ref || l.libelle);
+  }, id);
+
+  b.groupe('Un pack au catalogue ne fait pas taire l’alerte du dossier');
+  /* L'écran Tarifs conseille de déclarer un « Pack Stage 1 + décata ». Le
+     Stage 1 avait alors deux déclarantes, on refusait de choisir, et l'alerte
+     de chaque Stage 1 oublié disparaissait : il restait une ligne grise
+     « normalement comprise dans une autre ligne ». */
+  const [seul, complet, egal] = await dossiersLibres(3);
+  b.dit(!!egal, 'trois dossiers libres pour l’essai');
+  if (egal) {
+    await aller(banc, '/tarifs');
+    await page.locator('button', { hasText: 'Nouvelle prestation' }).first().click();
+    await page.waitForTimeout(400);
+    const champ = (nom) => page.locator('.modale .champ', { has: page.locator('label', { hasText: nom }) });
+    await champ(/^Désignation$/).locator('.saisie').first().fill('Pack Stage 1 + décata');
+    await champ(/^Code$/).locator('.saisie').first().fill('PCK-01');
+    await champ(/^Type$/).locator('select').first().selectOption('forfait');
+    await champ(/^Prix particulier HT$/).locator('.saisie').first().fill('560');
+    await page.waitForTimeout(200);
+    await page.locator('.modale button.etiq', { hasText: /^Stage 1$/ }).click();
+    await page.locator('.modale button.etiq', { hasText: /^Catalyseur/ }).click();
+    await page.locator('.modale button', { hasText: 'Ajouter au catalogue' }).click();
+    await page.waitForTimeout(700);
+
+    await programmer(seul, ['stage1']);
+    await programmer(complet, ['stage1', 'cata']);
+    await programmer(egal, ['cata']);
+
+    /* Un Stage 1 seul : REP-01, pas le pack qui écrirait un décata non fait. */
+    await aller(banc, '/dossier/' + seul);
+    const bouton = page.locator('#app button', { hasText: 'Ajouter au dossier' });
+    b.dit(await page.locator('#app .bandeau--alerte').count() === 1,
+      'le Stage 1 oublié est toujours signalé');
+    b.dit(await bouton.count() === 1, 'avec son bouton');
+    if (await bouton.count()) { await bouton.first().click(); await page.waitForTimeout(400); }
+    b.dit(JSON.stringify(await lignesDe(seul)) === '["REP-01"]', 'qui pose REP-01, pas le pack',
+      JSON.stringify(await lignesDe(seul)));
+
+    /* Plus tard, le décata est programmé sur ce même dossier. Ni REP-08 (pas
+       de sonde) ni le pack (Stage 1 déjà sur REP-01) ne tiennent : c'est à
+       trancher. La ligne REP-01 faisait passer le pack pour facturer le
+       catalyseur : 0 bandeau, 0 bouton, pastille verte « Sur une ligne du
+       dossier » — 250 € perdus sans rien dire. */
+    await programmer(seul, ['cata']);
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + seul);
+    const apres = page.locator('#app .bandeau--alerte');
+    const texteApres = (await apres.count()) ? (await apres.first().innerText()).replace(/\s+/g, ' ') : '';
+    b.dit(/Catalyseur/.test(texteApres) && /Pack Stage 1 \+ décata/.test(texteApres)
+      && /Retrait catalyseur/.test(texteApres),
+    'REP-01 posé puis décata : le catalyseur est à trancher dans l’alerte', texteApres.slice(0, 160));
+    b.dit(await bouton.count() === 0, 'sans bouton');
+    const pastilles = await page.locator('#app .pastille[title]', { hasText: /^Catalyseur/ })
+      .evaluateAll(els => els.map(el => el.className + ' « ' + el.title + ' »'));
+    b.dit(pastilles.length > 0 && pastilles.every(t => !/pastille--ok/.test(t)),
+      'et la pastille du catalyseur n’est pas verte', JSON.stringify(pastilles));
+
+    /* Un Stage 1 + décata : le pack, une seule ligne. */
+    await aller(banc, '/dossier/' + complet);
+    if (await bouton.count()) { await bouton.first().click(); await page.waitForTimeout(400); }
+    b.dit(JSON.stringify(await lignesDe(complet)) === '["PCK-01"]',
+      'un Stage 1 + décata pose le pack, une seule ligne', JSON.stringify(await lignesDe(complet)));
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + complet);
+    b.dit(await page.locator('#app .bandeau--alerte').count() === 0,
+      'et le pack posé éteint l’alerte');
+
+    /* Plus tard, la sonde lambda est programmée sur ce même dossier. Seule
+       REP-08 la facture — et elle refacturerait le catalyseur du pack. Le
+       pack posé n'est PAS une réponse : le proposer « pour la sonde »
+       faisait reposer 560 € de Stage 1 + décata sans rien régler. */
+    await programmer(complet, ['lambda']);
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + complet);
+    const alerteSonde = page.locator('#app .bandeau--alerte');
+    const texteSonde = (await alerteSonde.count()) ? (await alerteSonde.first().innerText()).replace(/\s+/g, ' ') : '';
+    b.dit(/Sonde lambda : seule « Retrait catalyseur/.test(texteSonde) && /refacturerait Catalyseur/.test(texteSonde),
+      'sonde après le pack : l’alerte dit que seule REP-08 la facture, et ce qu’elle refacturerait', texteSonde.slice(0, 200));
+    b.dit(!/ou « Pack/.test(texteSonde), 'et ne propose pas le pack déjà posé', texteSonde.slice(0, 200));
+    b.dit(await bouton.count() === 0, 'sans bouton : rien ne se pose en double');
+
+    /* Le catalyseur seul : REP-08 facture aussi la sonde, le pack aussi le
+       Stage 1. Une vraie égalité, à trancher sur le dossier, sans bouton. */
+    await aller(banc, '/dossier/' + egal);
+    const alerte = page.locator('#app .bandeau--alerte');
+    const texte = (await alerte.count()) ? (await alerte.first().innerText()).replace(/\s+/g, ' ') : '';
+    b.dit(/Pack Stage 1 \+ décata/.test(texte) && /Retrait catalyseur/.test(texte),
+      'une égalité est montrée dans l’alerte, par les noms des prestations', texte.slice(0, 160));
+    b.dit(await bouton.count() === 0, 'sans bouton : l’outil ne choisit pas à la place du garage');
+    b.dit(await page.locator('#app .panneau a[href="#/tarifs"]').count() === 0,
+      'et sans renvoi aux Tarifs : il n’y a rien à y régler');
+  }
+
+  b.groupe('Une ligne posée reste facturée quand sa prestation quitte le catalogue');
+  /* Lundi REP-06 « Retrait FAP / DPF » est posée. Mardi le garage arrête de
+     vendre le FAP seul et garde son pack FAP + EGR. Mercredi le FAP est fait :
+     l'outil reproposait le pack, le FAP facturé deux fois. */
+  const [fap] = await dossiersLibres(1);
+  if (fap) {
+    await page.evaluate(async (id) => {
+      const { S, maj, ajoute } = await import('/js/core/store.js');
+      const sch = await import('/js/domain/schema.js');
+      const act = await import('/js/domain/actions.js');
+      const rep06 = S.etat.prestations.find(p => p.code === 'REP-06');
+      act.ajouterPrestation(id, rep06.id, 1);
+      ajoute('prestations', Object.assign(sch.nouvellePrestation({ code: 'PCK-02',
+        libelle: 'Pack dépollution FAP + EGR', type: 'forfait', prixHT: 450,
+        modifs: ['fap', 'egr'] }), { actif: true }));
+      maj('Essai : REP-06 désactivée', (etat) => {
+        etat.prestations.find(p => p.code === 'REP-06').actif = false;
+      });
+    }, fap);
+    await programmer(fap, ['fap']);
+    await aller(banc, '/dossier/' + fap);
+    b.dit(await page.locator('#app .bandeau--alerte').count() === 0
+      && await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count() === 0,
+    'REP-06 désactivée : le pack n’est pas reproposé');
+
+    await page.evaluate(async () => {
+      const { S, retire } = await import('/js/core/store.js');
+      retire('prestations', S.etat.prestations.find(p => p.code === 'REP-06').id);
+    });
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + fap);
+    b.dit(await page.locator('#app .bandeau--alerte').count() === 0
+      && await page.locator('#app button', { hasText: 'Ajouter au dossier' }).count() === 0,
+    'REP-06 supprimée du catalogue : toujours pas', JSON.stringify(await lignesDe(fap)));
+  } else {
+    b.dit(false, 'un dossier libre pour l’essai');
+  }
+
+  b.groupe('La franchise d’un document figé par la v2-15 survit à la mise à jour');
+  /* La v2-15 figeait à 0 % les documents partis d'un garage en franchise, sans
+     `tvaFranchise`. Une version suivante lisait ce champ absent comme
+     « assujetti » : la réimpression perdait la mention de l'article 293 B, et
+     la base était réécrite ainsi au premier enregistrement. On relit ici une
+     vraie base du modèle 3, par le vrai chargement. */
+  const ancienne = await page.evaluate(async () => {
+    const { S } = await import('/js/core/store.js');
+    const brut = JSON.parse(JSON.stringify(S.etat));
+    brut.version = 3;
+    brut.reglages.tvaApplicable = false;
+    const f = brut.factures.find(x => (x.lignes || []).length);
+    if (!f) return null;
+    f.statut = 'reglee'; f.tauxTva = 0; delete f.tvaFranchise;
+    /* Et une seconde, déjà réécrite à « assujetti » par cette version-là. */
+    const g = brut.factures.find(x => x !== f && (x.lignes || []).length);
+    if (g) { g.statut = 'emise'; g.tauxTva = 0; g.tvaFranchise = false; }
+    return { brut, f: f.id, g: g ? g.id : null };
+  });
+  if (ancienne) {
+    await page.goto(banc.adresse + '__vide');
+    await page.evaluate(async (brut) => {
+      const base = await import('/js/core/db.js');
+      await base.demarrer();
+      await base.ecrireEtat(brut);
+    }, ancienne.brut);
+    await page.goto(banc.adresse + 'index.html#/');
+    await pret(page);
+    const relu = await page.evaluate(async (o) => {
+      const { S } = await import('/js/core/store.js');
+      const lit = await import('/js/domain/selecteurs.js');
+      const imp = await import('/js/views/impression.js');
+      const mention = S.etat.reglages.mentionFranchiseTva;
+      const imprime = (id) => {
+        const n = imp.documentImprimable(S.etat, lit.facture(S.etat, id), 'facture');
+        return (n.textContent || '').includes(mention);
+      };
+      return { franchise: lit.facture(S.etat, o.f).tvaFranchise, mention: imprime(o.f),
+        reecrite: o.g ? imprime(o.g) : true };
+    }, ancienne);
+    b.dit(relu.franchise === true, 'la facture de la v2-15 reste en franchise', JSON.stringify(relu));
+    b.dit(relu.mention, 'et sa réimpression porte la mention 293 B');
+    b.dit(relu.reecrite, 'celle déjà réécrite est rattrapée, mention comprise');
+  } else {
+    b.dit(false, 'une facture avec des lignes pour l’essai');
+  }
+
   b.groupe('Rien ne s’est cassé');
   b.fautes(banc, 'sur l’ensemble');
 
