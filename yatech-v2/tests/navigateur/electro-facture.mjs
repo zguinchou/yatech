@@ -542,6 +542,20 @@ try {
     b.dit(await page.locator('#app .bandeau--alerte').count() === 0,
       'et le pack posé éteint l’alerte');
 
+    /* Plus tard, la sonde lambda est programmée sur ce même dossier. Seule
+       REP-08 la facture — et elle refacturerait le catalyseur du pack. Le
+       pack posé n'est PAS une réponse : le proposer « pour la sonde »
+       faisait reposer 560 € de Stage 1 + décata sans rien régler. */
+    await programmer(complet, ['lambda']);
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + complet);
+    const alerteSonde = page.locator('#app .bandeau--alerte');
+    const texteSonde = (await alerteSonde.count()) ? (await alerteSonde.first().innerText()).replace(/\s+/g, ' ') : '';
+    b.dit(/Sonde lambda : seule « Retrait catalyseur/.test(texteSonde) && /refacturerait Catalyseur/.test(texteSonde),
+      'sonde après le pack : l’alerte dit que seule REP-08 la facture, et ce qu’elle refacturerait', texteSonde.slice(0, 200));
+    b.dit(!/ou « Pack/.test(texteSonde), 'et ne propose pas le pack déjà posé', texteSonde.slice(0, 200));
+    b.dit(await bouton.count() === 0, 'sans bouton : rien ne se pose en double');
+
     /* Le catalyseur seul : REP-08 facture aussi la sonde, le pack aussi le
        Stage 1. Une vraie égalité, à trancher sur le dossier, sans bouton. */
     await aller(banc, '/dossier/' + egal);

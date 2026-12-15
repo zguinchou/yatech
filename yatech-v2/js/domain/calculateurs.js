@@ -449,9 +449,15 @@ function prestationFacturee(lignes, presta, clesDuDossier, catalogue) {
  *
  * @returns {Map} cle → { presta, enConcurrence }
  */
+/** Les programmes que deux prestations facturent toutes deux, par leur nom. */
+function communs(p, q) {
+  return (p.modifs || []).filter(m => (q.modifs || []).includes(m))
+    .map(m => (MODIFICATIONS_ELECTRO[m] || {}).nom || m);
+}
+
 function prestationsDuDossier(etat, cles, aFacturer) {
   const choix = new Map();
-  for (const k of cles) choix.set(k, { presta: prestationQuiFacture(etat, k), enConcurrence: [] });
+  for (const k of cles) choix.set(k, { presta: prestationQuiFacture(etat, k), enConcurrence: [], recouvre: [] });
 
   const imposees = [];
   for (const k of aFacturer) {
@@ -481,7 +487,15 @@ function prestationsDuDossier(etat, cles, aFacturer) {
     if (!rivales.length) continue;
     for (const k of aFacturer) {
       const c = choix.get(k);
-      if (c.presta === p) { c.presta = null; c.enConcurrence = [p].concat(rivales); }
+      if (c.presta !== p) continue;
+      c.presta = null;
+      /* Ne sont candidates que celles qui facturent CE programme : proposer
+         « Stage 1 : X ou Y ? » quand Y ne facture pas le Stage 1, c'était
+         inviter à poser une ligne qui ne règle rien. Les autres sont dites à
+         part : elles recouvrent la candidate. */
+      c.enConcurrence = [p].concat(rivales).filter(q => estDeclaree(q, k));
+      c.recouvre = rivales.filter(q => !estDeclaree(q, k))
+        .map(q => ({ prestation: q, posee: false, communs: communs(p, q) }));
     }
   }
   return choix;
@@ -504,9 +518,12 @@ function prestationsDuDossier(etat, cles, aFacturer) {
  * @param {object} etat
  * @param {object} dossier
  * @param {object} ctx  le contexte de prix du client (voir calculs.contexte)
- * @returns {object[]} [{ cle, nom, route, prestation, enConcurrence, declaree,
- *   prix, facture }] — `enConcurrence` : les déclarantes entre lesquelles on
- *   n'a pas pu trancher, vide sinon
+ * @returns {object[]} [{ cle, nom, route, prestation, enConcurrence, candidats,
+ *   recouvre, declaree, prix, facture }] — `enConcurrence` : les déclarantes
+ *   entre lesquelles on n'a pas pu trancher, vide sinon ; `candidats` : les
+ *   mêmes, avec ce que chacune facturerait en trop ; `recouvre` : les
+ *   prestations qui facturent déjà, ou factureraient, une partie de la seule
+ *   candidate — elles ne sont PAS des choix
  */
 export function programmesDuDossier(etat, dossier, ctx) {
   if (!dossier) return [];
@@ -539,7 +556,7 @@ export function programmesDuDossier(etat, dossier, ctx) {
 
   return cles.map(cle => {
     const def = MODIFICATIONS_ELECTRO[cle];
-    let { presta, enConcurrence } = choix.get(cle);
+    let { presta, enConcurrence, recouvre } = choix.get(cle);
     let facture = !aFacturer.includes(cle);
 
     if (!facture && presta) {
@@ -566,7 +583,12 @@ export function programmesDuDossier(etat, dossier, ctx) {
          catalyseur deux fois, ne rien dire laisserait la sonde gratuite.
          Le choix est propre à ce dossier : il passe à trancher. */
       if (!facture && ailleurs.length) {
-        enConcurrence = [presta].concat(ailleurs);
+        /* Seule elle facture ce programme : elle reste la seule candidate.
+           Les lignes déjà posées ne sont pas des choix — proposer le pack
+           déjà posé « pour la sonde » faisait facturer Stage 1 et décata une
+           seconde fois sans rien régler. On dit ce qu'elle refacturerait. */
+        enConcurrence = [presta];
+        recouvre = ailleurs.map(q => ({ prestation: q, posee: true, communs: communs(presta, q) }));
         presta = null;
       }
     } else if (!facture) {
@@ -589,12 +611,23 @@ export function programmesDuDossier(etat, dossier, ctx) {
         remise: nombre(ctx && ctx.remiseClient, 0)
       }, ctx).ht
       : 0;
+    /* Pour chaque candidate, ce qu'elle facturerait EN PLUS de ce qui est à
+       facturer ici : un programme pas fait, ou déjà sur une ligne. Une
+       candidate sans rien en trop correspond au travail ; aucune, et c'est
+       une ligne à poser à la main. */
+    const candidats = enConcurrence.map(p => ({
+      prestation: p,
+      enTrop: (p.modifs || []).filter(m => m !== cle && !aFacturer.includes(m))
+        .map(m => (MODIFICATIONS_ELECTRO[m] || {}).nom || m)
+    }));
     return {
       cle,
       nom: def.nom,
       route: def.route !== false,
       prestation: presta,
       enConcurrence,
+      candidats,
+      recouvre: recouvre || [],
       declaree: estDeclaree(presta, cle),
       prix,
       facture
@@ -636,7 +669,7 @@ export function programmesNonFactures(etat, dossier, ctx) {
   const sansTarif = [];
   const aTrancher = [];
   for (const x of dus) {
-    if (!x.prestation && x.enConcurrence.length) { aTrancher.push(x); continue; }
+    if (!x.prestation && (x.enConcurrence.length || x.recouvre.length)) { aTrancher.push(x); continue; }
     if (!x.prestation || nombre(x.prix, 0) <= 0) { sansTarif.push(x); continue; }
     const deja = parPrestation.get(x.prestation.id);
     if (deja) { deja.noms.push(x.nom); deja.cles.push(x.cle); continue; }

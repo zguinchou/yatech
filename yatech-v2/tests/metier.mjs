@@ -615,6 +615,8 @@ const bilanElectro = (prestations, programmes, lignes) => {
   return {
     manquants: r.manquants.map(m => m.prestation.code + ' ' + m.prix),
     aTrancher: r.aTrancher.map(x => x.nom + ' : ' + x.enConcurrence.map(p => p.code).join(' ou ')),
+    recouvre: r.aTrancher.map(x => x.recouvre.map(y => y.prestation.code).join(',')),
+    enTrop: r.aTrancher.map(x => x.candidats.map(c => c.enTrop.join('+')).join(' | ')),
     sansTarif: r.sansTarif.map(x => x.nom),
     /* Ce que dit la pastille de chaque programme : vert si facturé. */
     factures: programmesDuDossier(etat, { id: 'd1', lignes }, contexte({}))
@@ -650,8 +652,12 @@ groupe('Un pack au catalogue ne fait pas taire l’alerte', () => {
   /* Mais pas muette non plus : la ligne du pack ne facture pas la sonde. La
      compter comme une ligne de REP-08 rendait la sonde verte, « sur une ligne
      du dossier », alors qu'aucune ligne ne la facture. */
-  verifie('la sonde est à trancher, pas facturée',
-    lambdaEnPlus.aTrancher, ['Sonde lambda : REP-08 ou PCK-01']);
+  /* Et le pack déjà posé n'est pas une candidate pour la sonde : il ne la
+     facture pas, le reposer facturait Stage 1 et décata deux fois. */
+  verifie('la sonde est à trancher, avec REP-08 seule candidate',
+    lambdaEnPlus.aTrancher, ['Sonde lambda : REP-08']);
+  verifie('le pack posé est dit « recouvert », pas proposé', lambdaEnPlus.recouvre, ['PCK-01']);
+  verifie('et ce que REP-08 refacturerait est nommé', lambdaEnPlus.enTrop, ['Catalyseur']);
   verifie('et sa pastille ne passe pas au vert', lambdaEnPlus.factures, ['stage1', 'cata']);
 
   /* Lundi, le Stage 1 est fait et le bouton pose REP-01. Plus tard, le décata
@@ -662,6 +668,8 @@ groupe('Un pack au catalogue ne fait pas taire l’alerte', () => {
   const decataApres = bilanElectro(cat, ['stage1', 'cata'], [lignePosee(rep01)]);
   verifie('REP-01 posé puis décata : le catalyseur est à trancher',
     decataApres.aTrancher, ['Catalyseur : REP-08 ou PCK-01']);
+  verifie('et chacune dit ce qu’elle facturerait en trop',
+    decataApres.enTrop, ['Sonde lambda | Stage 1']);
   verifie('et pas facturé', decataApres.factures, ['stage1']);
   const tapee = bilanElectro(cat, ['stage1', 'cata'], [nouvelleLigne({ type: 'electro',
     libelle: 'Reprogrammation Stage 1', qte: 1, prixHT: 390 })]);
@@ -676,8 +684,12 @@ groupe('Un pack au catalogue ne fait pas taire l’alerte', () => {
      les poser toutes deux facturait le catalyseur deux fois. */
   const x = prestationEssai({ code: 'X', libelle: 'X', type: 'forfait', prixHT: 500, modifs: ['stage1', 'cata'] });
   const y = prestationEssai({ code: 'Y', libelle: 'Y', type: 'forfait', prixHT: 300, modifs: ['cata', 'lambda'] });
-  verifie('deux prestations qui se recouvrent ne sont pas posées',
-    bilanElectro([x, y], ['stage1', 'cata', 'lambda'], []).manquants, []);
+  const xy = bilanElectro([x, y], ['stage1', 'cata', 'lambda'], []);
+  verifie('deux prestations qui se recouvrent ne sont pas posées', xy.manquants, []);
+  /* Mais la question posée est honnête : Y ne facture pas le Stage 1. */
+  verifie('chaque programme n’a pour candidates que celles qui le facturent',
+    xy.aTrancher, ['Stage 1 : X', 'Catalyseur : X ou Y', 'Sonde lambda : Y']);
+  verifie('les autres sont dites « recouvrantes »', xy.recouvre, ['Y', '', 'X']);
 });
 
 groupe('Une ligne posée reste facturée quand sa prestation quitte le catalogue', () => {

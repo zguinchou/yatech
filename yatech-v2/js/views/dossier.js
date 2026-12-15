@@ -619,6 +619,20 @@ function ongletTravaux(e, d, moi, changer, refaireOnglets) {
    garage, trois cent soixante-dix facturés.
    ========================================================================== */
 
+/** Ce qu'il faut dire d'un programme qu'on ne peut pas facturer d'un bouton. */
+function phraseATrancher(x) {
+  const nom = (p) => '« ' + p.libelle + (p.code ? ' (' + p.code + ')' : '') + ' »';
+  if (x.recouvre.length && x.candidats.length === 1) {
+    const c = x.candidats[0].prestation;
+    const r = x.recouvre[0];
+    return x.nom + ' : seule ' + nom(c) + ' le facture, mais elle '
+      + (r.posee ? 'refacturerait ' : 'facturerait aussi ') + r.communs.join(', ')
+      + (r.posee ? ', déjà sur ' : ', que facture aussi ') + x.recouvre.map(y => nom(y.prestation)).join(', ') + '.';
+  }
+  return x.nom + ' : ' + x.candidats.map(c => nom(c.prestation)
+    + (c.enTrop.length ? ' (facturerait aussi ' + c.enTrop.join(', ') + ')' : '')).join(' ou ') + ' ?';
+}
+
 function panneauElectronique(e, d, refaire) {
   const interventions = lit.interventionsDuDossier(e, d.id);
   if (!interventions.length) return null;
@@ -691,11 +705,11 @@ function panneauElectronique(e, d, refaire) {
             h('div.gras', pluriel(aTrancher.length, 'programme absent', 'programmes absents')
               + ' de ' + (facture ? 'la facture ' + (facture.numero || '') : 'ses lignes')
               + ', que plusieurs prestations facturent :'),
-            ...aTrancher.map(x => h('div.petit', x.nom + ' : '
-              + x.enConcurrence.map(p => p.libelle + (p.code ? ' (' + p.code + ')' : '')).join(' ou ')
-              + ' ?')),
-            h('div.petit', 'L’outil ne choisit pas à votre place : ajoutez celle qui correspond '
-              + 'au travail fait.')
+            ...aTrancher.map(x => h('div.petit', phraseATrancher(x))),
+            h('div.petit', aTrancher.every(x => x.recouvre.length || x.candidats.every(c => c.enTrop.length))
+              ? 'Aucune ne correspond exactement au travail fait : posez la ligne à la main, au prix de '
+                + 'ce qui manque vraiment.'
+              : 'L’outil ne choisit pas à votre place : ajoutez celle qui correspond au travail fait.')
           ]) : null
         ]),
         /* Trois situations, trois réponses. La facture est partie : on ne
@@ -740,11 +754,12 @@ function panneauElectronique(e, d, refaire) {
       programmes.length
         ? h('div.rang-s.enroule', programmes.map(p => h('span.pastille'
             + (p.facture ? '.pastille--ok'
-              : (p.prestation || p.enConcurrence.length ? '.pastille--alerte' : ''))
+              : (p.prestation || p.enConcurrence.length || (p.recouvre && p.recouvre.length) ? '.pastille--alerte' : ''))
             + '.pastille--sans-point', {
             title: p.facture ? 'Sur une ligne du dossier'
               : (p.prestation ? 'Absent des lignes — ' + fmt.euros(p.prix) + ' HT au catalogue'
-                : (p.enConcurrence.length ? 'Absent des lignes — plusieurs prestations le facturent'
+                : (p.recouvre && p.recouvre.length ? 'Absent des lignes — sa prestation recouvre une autre ligne'
+                  : p.enConcurrence.length ? 'Absent des lignes — plusieurs prestations le facturent'
                   : 'Aucune prestation du catalogue ne le facture'))
           }, p.nom + (p.route ? '' : ' ⚠'))))
         : h('div.petit.faible', 'Aucune modification enregistrée.'),
