@@ -16,7 +16,7 @@
    seule porte ouverte vers l'extérieur, on essaie aussi d'y entrer de force.
    ========================================================================== */
 
-import { ouvrir, semer, aller, pret, bilan } from './base.mjs';
+import { ouvrir, semer, aller, pret, bilan, etat } from './base.mjs';
 
 const b = bilan('Confrères');
 const banc = await ouvrir();
@@ -129,6 +129,15 @@ try {
   b.dit(tempsQuiVoyagent.length === 0,
     'aucun temps ne part dans le lien quand le réglage est éteint',
     tempsQuiVoyagent.length + ' temps encore présents');
+  /* Mais une prestation au temps vaut temps × taux, et le taux est sur sa
+     page : la durée se déduit d'une division. Le réglage ne doit pas
+     promettre plus qu'il ne tient — l'aide le dit, et compte celles-là. */
+  const aideTemps = (await page.locator('#app .reglage, #app .ligne, #app div')
+    .filter({ hasText: 'Afficher le temps de main-d’œuvre' }).last().innerText()).replace(/\s+/g, ' ');
+  b.dit(/s’en déduit/.test(aideTemps) && /prix confrère/.test(aideTemps),
+    'l’aide dit que la durée reste déductible du prix', aideTemps.slice(0, 260));
+  b.dit(/\d+ prestations montrées sont dans ce cas/.test(aideTemps),
+    'et combien de prestations le sont', (aideTemps.match(/\d+ prestations? montrées? \S+ dans ce cas/) || ['aucun décompte'])[0]);
   await reglerPro({ temps: true });
 
   /* --- 5. le délai et le mot d'accueil atteignent sa page -------------- */
@@ -212,7 +221,10 @@ try {
       ['date en l’an 33000', { v: 1, j: 1e15, p: [] }],
       ['texte d’un mégaoctet', { v: 1, t: 'a'.repeat(1048576), p: [] }],
       ['heure absurde', { v: 1, h: 999999, p: [] }],
-      ['nom de confrère démesuré', { v: 1, cn: 'b'.repeat(5000), p: [] }]
+      ['nom de confrère démesuré', { v: 1, cn: 'b'.repeat(5000), p: [] }],
+      /* La plaque part dans le titre et la note du créneau : un code de mille
+         trois cents caractères y posait neuf cent mille caractères. */
+      ['plaque démesurée', { v: 1, im: 'AB'.repeat(450000), p: [] }]
     ];
     const vus = [];
     for (const [nom, charge] of cas) {
@@ -229,6 +241,7 @@ try {
           verdict = (p && p.length <= 20 && lignesBonnes && dateBonne
             && String(d.t || '').length <= 600
             && String(d.cn || '').length <= 80
+            && String(d.im || '').length <= 12
             && Number(d.h || 0) <= 1439) ? 'borné' : 'PASSE SANS BORNE';
         }
       } catch (e) { verdict = 'LÈVE : ' + String(e.message).slice(0, 40); }
@@ -242,10 +255,16 @@ try {
 
   /* Une bombe de compression : deux kilo-octets qui en font des centaines de
      méga-octets une fois décompressés. C'est le seul endroit de l'outil où du
-     gzip étranger est déplié. */
+     gzip étranger est déplié.
+
+     Ses cinquante-quatre mille caractères passaient autrefois sous la borne
+     « SMS » du codec, qui la refusait avant même de la déplier : l'essai ne
+     prouvait rien de la lecture par morceaux. Le codec borne désormais comme
+     une adresse ; c'est donc bien PLAFOND_DEPLIE qui l'arrête, et on vérifie
+     qu'elle est sous la borne de longueur. */
   b.groupe('Une bombe de compression ne gèle pas l’outil');
   const bombe = await page.evaluate(async () => {
-    const { emballer, deballer } = await import('/js/core/codec.js');
+    const { emballer, deballer, PLAFOND_CHARGE } = await import('/js/core/codec.js');
     /* On fabrique la bombe avec les outils de l'outil : un texte très
        répétitif se comprime au millième. */
     const charge = await emballer({ v: 1, t: 'A'.repeat(40 * 1024 * 1024), p: [] });
@@ -255,11 +274,86 @@ try {
       const d = await deballer(charge);
       verdict = d === null ? 'rejeté' : 'DÉPLIÉ EN ENTIER';
     } catch (e) { verdict = 'LÈVE'; }
-    return { verdict, taille: charge.length, ms: Math.round(performance.now() - debut) };
+    return { verdict, taille: charge.length, ms: Math.round(performance.now() - debut),
+      sousLaBorne: charge.length <= PLAFOND_CHARGE };
   });
+  b.dit(bombe.sousLaBorne, 'la bombe passe la borne de longueur : c’est le dépliage qui l’arrête',
+    bombe.taille + ' caractères');
   b.dit(bombe.verdict === 'rejeté',
     'une charge de ' + bombe.taille + ' caractères qui déplie 40 Mo est refusée',
     bombe.verdict + ' en ' + bombe.ms + ' ms');
+
+  /* --- 9. un gros catalogue ------------------------------------------- */
+  /* Une grille voyage dans une adresse. Le codec la bornait comme un SMS :
+     sans compression (un vieux navigateur), deux cents prestations faisaient
+     un lien intact que la page du confrère disait « coupé en chemin ». Et
+     au-delà de ce qu'une adresse peut porter, le garage doit l'apprendre
+     AVANT d'envoyer, pas de la bouche du confrère. */
+  b.groupe('Un gros catalogue : le lien s’ouvre, ou le garage est prévenu');
+  const grossir = (n) => page.evaluate(async (n) => {
+    /* Le vieil iPad du garage : pas de compression. */
+    delete window.CompressionStream;
+    const { S, maj, ecrireMaintenant } = await import('/js/core/store.js');
+    maj('Essai : gros catalogue', (etat) => {
+      const modeles = etat.prestations.filter(p => p.actif && !/^G\d/.test(p.code || ''));
+      const deja = etat.prestations.filter(p => /^G\d/.test(p.code || '')).length;
+      for (let i = deja; i < n; i++) {
+        const p = modeles[i % modeles.length];
+        etat.prestations.push(Object.assign(JSON.parse(JSON.stringify(p)), {
+          id: 'gros' + i, code: 'G' + i,
+          libelle: p.libelle + ' — modèle ' + Math.floor(i / modeles.length)
+        }));
+      }
+    });
+    await ecrireMaintenant();
+    const { lienGrille } = await import('/js/domain/grille.js');
+    const c = S.etat.clients.find(x => x.type === 'pro' || x.grille === 'pro');
+    const lien = await lienGrille(S.etat, c);
+    return { lien, id: c.id };
+  }, n);
+
+  const moyen = await grossir(220);
+  const chargeMoyenne = moyen.lien ? moyen.lien.split('#/grille/')[1] : '';
+  b.dit(chargeMoyenne[0] === 'p' && chargeMoyenne.length > 16000,
+    'deux cent vingt prestations sans compression font un long lien', chargeMoyenne.length + ' caractères');
+  const sienGros = await banc.contexte.newPage();
+  await sienGros.goto(banc.adresse + 'index.html#/grille/' + chargeMoyenne);
+  await sienGros.waitForFunction(() => !document.getElementById('amorce'), null, { timeout: 15000 });
+  await sienGros.waitForTimeout(700);
+  const pageGros = (await sienGros.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ');
+  b.dit(/Vos tarifs/i.test(pageGros) && !/ne peut pas être lu/i.test(pageGros),
+    'le confrère l’ouvre', pageGros.slice(0, 70));
+  await sienGros.close();
+
+  /* Trop gros pour une adresse : ni lien, ni envoi noté, et on dit pourquoi. */
+  const enorme = await grossir(2600);
+  b.dit(enorme.lien === null, 'au-delà de ce qu’une adresse porte, aucun lien n’est fabriqué');
+
+  await aller(banc, '/reglages/confreres');
+  await page.waitForTimeout(600);
+  const apercuGros = (await page.locator('.apercu-pro').innerText()).replace(/\s+/g, ' ');
+  b.dit(/Trop de prestations/i.test(apercuGros) && !/coupé en chemin/i.test(apercuGros),
+    'l’aperçu dit « trop de prestations », pas « coupé en chemin »', apercuGros.slice(0, 70));
+
+  const envoyeAvant = (await etat(page)).clients.find(x => x.id === enorme.id).espacePro;
+  await page.locator('#app .liste__ligne').first().getByRole('button', { name: 'Copier' }).click();
+  await page.waitForTimeout(900);
+  const dits = await page.locator('.message').allInnerTexts();
+  b.dit(dits.some(t => /Trop de prestations/i.test(t)), 'copier le lien prévient le garage',
+    dits.join(' | ').slice(0, 80));
+  const envoyeApres = (await etat(page)).clients.find(x => x.id === enorme.id).espacePro;
+  b.dit(JSON.stringify(envoyeApres || {}) === JSON.stringify(envoyeAvant || {}),
+    'et ne note pas un envoi qui n’a pas eu lieu');
+
+  await aller(banc, '/client/' + enorme.id);
+  await page.waitForTimeout(500);
+  const pagesAvant = banc.contexte.pages().length;
+  await page.getByRole('button', { name: 'Voir ce qu’il verra' }).click();
+  await page.waitForTimeout(900);
+  const ditsFiche = await page.locator('.message').allInnerTexts();
+  b.dit(ditsFiche.some(t => /Trop de prestations/i.test(t)),
+    'sur sa fiche aussi, le garage est prévenu', ditsFiche.join(' | ').slice(0, 80));
+  b.dit(banc.contexte.pages().length === pagesAvant, 'et aucune page morte ne s’ouvre');
 
   b.groupe('Rien ne s’est cassé au garage');
   b.fautes(banc, 'côté garage');

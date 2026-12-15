@@ -883,6 +883,84 @@ groupe('La frappe ne chasse pas un geste de la pile', () => {
   verifie('n’importe quel texte est refusé', await deballer('pbonjour'), null);
   verifie('une grille d’une version future est refusée',
     await deballer(await emballer(Object.assign({}, gPro, { v: 99 }))), null);
+
+  /* Le prix annoncé au confrère, remise de sa fiche comprise, est celui que
+     la ligne du dossier facturera — au centime. Les prix ronds de la démo ne
+     le montrent pas : il faut une remise qui tombe sur un demi-centime
+     (89,90 € à 5 % = 4,495 € de remise). Un seul arrondi annonçait 85,41 €,
+     la facture sortait à 85,40 €. */
+  {
+    const confrere = Object.assign({}, pro, { remise: 5 });
+    const ctxC = calc.contexte(e.reglages, confrere);
+    const enGrille = (prixPro) => {
+      const p = { id: 'px', code: 'PX', libelle: 'Essai', famille: 'F', type: 'forfait',
+        actif: true, prixPro };
+      const g = preparerGrille(Object.assign({}, e, { prestations: [p],
+        reglages: Object.assign({}, e.reglages, { espacePro: {} }) }), confrere);
+      const ligne = { type: 'forfait', qte: 1, prixHT: calc.prixPrestation(p, ctxC),
+        remise: confrere.remise };
+      return [g.f[0][1][0][2], calc.totaux({ lignes: [ligne], remiseGlobale: 0 }, ctxC).ht];
+    };
+    for (const prixPro of [89.9, 99.5, 45.5]) {
+      const [grille, facture] = enGrille(prixPro);
+      verifie('remise sur un demi-centime : la grille dit ce que facture le dossier ('
+        + prixPro + ' € à 5 %)', grille, facture);
+    }
+  }
+
+  /* « Afficher le temps » éteint : le nombre d'heures ne part plus, mais une
+     prestation au temps vaut temps × taux, et le taux voyage. Le décompte que
+     l'écran du réglage annonce doit être exactement le nombre de durées qu'une
+     division rend — ni plus (fausse alerte), ni moins (fausse promesse). */
+  {
+    const { prestationsAuTemps } = await import('../js/domain/grille.js');
+    const cache = Object.assign({}, e, { reglages: Object.assign({}, e.reglages,
+      { espacePro: Object.assign({}, e.reglages.espacePro, { temps: false }) }) });
+    const g = preparerGrille(cache, pro);
+    const parCode = new Map(e.prestations.map(p => [p.code, p]));
+    let deduites = 0;
+    for (const [, lignes] of g.f) {
+      for (const [code, , prix, temps] of lignes) {
+        const p = parCode.get(code);
+        const devine = prix / (g.th * (1 - g.rem / 100));
+        if (temps === 0 && p && Number(p.temps) > 0 && Math.abs(devine - p.temps) < 0.005) deduites++;
+      }
+    }
+    vrai('(la démo a des prestations dont la durée se déduit du prix)', deduites > 0);
+    verifie('le décompte du réglage est le nombre de durées qu’une division rend',
+      prestationsAuTemps(cache), deduites);
+  }
+
+  /* Une grille voyage dans une ADRESSE, pas dans un SMS. Un navigateur qui ne
+     sait pas compresser (charge « p ») dépassait seize mille caractères vers
+     deux cents prestations, et la page du confrère disait « coupé en chemin »
+     à un lien intact. */
+  {
+    const { chargeGrille } = await import('../js/domain/grille.js');
+    const catalogue = (n) => Array.from({ length: n }, (_, i) => {
+      const p = e.prestations[i % e.prestations.length];
+      return Object.assign({}, p, { id: 'g' + i, code: 'G' + i, actif: true,
+        libelle: p.libelle + ' — modèle ' + Math.floor(i / e.prestations.length) });
+    });
+    const sansCompression = async (faire) => {
+      const garde = globalThis.CompressionStream;
+      delete globalThis.CompressionStream;
+      try { return await faire(); } finally { globalThis.CompressionStream = garde; }
+    };
+    const gros = Object.assign({}, e, { prestations: catalogue(220) });
+    const charge = await sansCompression(() => emballer(preparerGrille(gros, pro)));
+    vrai('une grille de 220 prestations sans compression dépasse seize mille caractères',
+      charge[0] === 'p' && charge.length > 16000);
+    const relue = await deballer(charge);
+    verifie('… et se relit quand même', compteGrille(relue), 220);
+    vrai('le lien en est fabriqué', !!(await sansCompression(() => chargeGrille(gros, pro))));
+
+    /* Au-delà de ce qu'une adresse peut porter, le garage le sait AVANT
+       d'envoyer : pas de lien mort. */
+    const enorme = Object.assign({}, e, { prestations: catalogue(2600) });
+    verifie('un catalogue qui ne tient plus dans un lien ne donne pas de lien',
+      await sansCompression(() => chargeGrille(enorme, pro)), null);
+  }
 }
 
 /* --- l'aller-retour d'une demande, asynchrone aussi ---------------------- */
@@ -919,6 +997,15 @@ groupe('La frappe ne chasse pas un geste de la pile', () => {
   verifie('un code abîmé ne donne rien', await deballerDemande(MARQUE + 'zNAWAK!!'), null);
   verifie('une demande d’une version future est refusée',
     await deballerDemande(MARQUE + await (await import('../js/core/codec.js')).emballer({ v: 99, p: [] })), null);
+
+  /* La borne du SMS a quitté le codec (où elle refusait les grilles) pour la
+     demande : un code de plus de seize mille caractères n'en est pas une. */
+  {
+    const { enB64url } = await import('../js/core/codec.js');
+    const long = 'p' + enB64url(new TextEncoder().encode(JSON.stringify({ v: 1, t: 'a'.repeat(15000), p: [] })));
+    vrai('(le code d’essai dépasse seize mille caractères)', long.length > 16000);
+    verifie('un code de demande démesuré est refusé', await deballerDemande(MARQUE + long), null);
+  }
 }
 
 /* ==========================================================================
