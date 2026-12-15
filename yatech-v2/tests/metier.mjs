@@ -17,7 +17,7 @@ import * as lit from '../js/domain/selecteurs.js';
 import { totaux, contexte, contexteDe } from '../js/domain/calculs.js';
 import { ficheCalculateur, calculateursConnus, conseilAcces, cleCalculateur,
   controlesManquants, ecritDansLeBoitier, programmesFrequents,
-  programmesNonFactures } from '../js/domain/calculateurs.js';
+  programmesNonFactures, programmesDuDossier } from '../js/domain/calculateurs.js';
 import { neuf, normaliser, nouveauClient, nouveauVehicule, nouvellePiece,
   nouvellePrestation, nouvelleLigne } from '../js/domain/schema.js';
 
@@ -609,13 +609,16 @@ const prestationEssai = (o) => Object.assign(nouvellePrestation(o), { actif: o.a
 const lignePosee = (p) => nouvelleLigne({ type: p.type, libelle: p.libelle, ref: p.code, qte: 1,
   prixHT: p.prixHT, prestationId: p.id });
 const bilanElectro = (prestations, programmes, lignes) => {
-  const r = programmesNonFactures({ prestations, factures: [], dossiers: [],
-    interventions: [{ id: 'i1', dossierId: 'd1', etat: 'ok', modifications: programmes }] },
-  { id: 'd1', lignes }, contexte({}));
+  const etat = { prestations, factures: [], dossiers: [],
+    interventions: [{ id: 'i1', dossierId: 'd1', etat: 'ok', modifications: programmes }] };
+  const r = programmesNonFactures(etat, { id: 'd1', lignes }, contexte({}));
   return {
     manquants: r.manquants.map(m => m.prestation.code + ' ' + m.prix),
     aTrancher: r.aTrancher.map(x => x.nom + ' : ' + x.enConcurrence.map(p => p.code).join(' ou ')),
-    sansTarif: r.sansTarif.map(x => x.nom)
+    sansTarif: r.sansTarif.map(x => x.nom),
+    /* Ce que dit la pastille de chaque programme : vert si facturé. */
+    factures: programmesDuDossier(etat, { id: 'd1', lignes }, contexte({}))
+      .filter(x => x.facture).map(x => x.cle)
   };
 };
 
@@ -641,9 +644,29 @@ groupe('Un pack au catalogue ne fait pas taire l’alerte', () => {
   verifie('Stage 1 + décata + lambda : REP-01 et REP-08, pas le catalyseur deux fois',
     bilanElectro(cat, ['stage1', 'cata', 'lambda'], []).manquants, ['REP-01 390', 'REP-08 250']);
   /* Le pack posé couvre le catalyseur : REP-08 pour la sonde le facturerait
-     une seconde fois. Une alerte muette plutôt qu'une facture en double. */
-  verifie('pack posé, lambda en plus : pas de seconde ligne catalyseur',
-    bilanElectro(cat, ['stage1', 'cata', 'lambda'], [lignePosee(pack)]).manquants, []);
+     une seconde fois : pas de bouton plutôt qu'une facture en double. */
+  const lambdaEnPlus = bilanElectro(cat, ['stage1', 'cata', 'lambda'], [lignePosee(pack)]);
+  verifie('pack posé, lambda en plus : pas de seconde ligne catalyseur', lambdaEnPlus.manquants, []);
+  /* Mais pas muette non plus : la ligne du pack ne facture pas la sonde. La
+     compter comme une ligne de REP-08 rendait la sonde verte, « sur une ligne
+     du dossier », alors qu'aucune ligne ne la facture. */
+  verifie('la sonde est à trancher, pas facturée',
+    lambdaEnPlus.aTrancher, ['Sonde lambda : REP-08 ou PCK-01']);
+  verifie('et sa pastille ne passe pas au vert', lambdaEnPlus.factures, ['stage1', 'cata']);
+
+  /* Lundi, le Stage 1 est fait et le bouton pose REP-01. Plus tard, le décata
+     est programmé sur le même dossier. Ni REP-08 (pas de sonde) ni le pack
+     (Stage 1 déjà facturé) ne tiennent : c'est à trancher. La ligne REP-01
+     prouvait le Stage 1 du pack, et le pack passait pour facturer le
+     catalyseur : 250 € disparaissaient, pastille verte. */
+  const decataApres = bilanElectro(cat, ['stage1', 'cata'], [lignePosee(rep01)]);
+  verifie('REP-01 posé puis décata : le catalyseur est à trancher',
+    decataApres.aTrancher, ['Catalyseur : REP-08 ou PCK-01']);
+  verifie('et pas facturé', decataApres.factures, ['stage1']);
+  const tapee = bilanElectro(cat, ['stage1', 'cata'], [nouvelleLigne({ type: 'electro',
+    libelle: 'Reprogrammation Stage 1', qte: 1, prixHT: 390 })]);
+  verifie('même chose avec un Stage 1 tapé à la main',
+    [tapee.aTrancher, tapee.factures], [['Catalyseur : REP-08 ou PCK-01'], ['stage1']]);
   const egalite = bilanElectro(cat, ['cata'], []);
   verifie('une vraie égalité est à trancher, dans l’alerte',
     egalite.aTrancher, ['Catalyseur : REP-08 ou PCK-01']);

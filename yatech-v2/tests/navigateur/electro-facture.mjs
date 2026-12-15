@@ -513,6 +513,25 @@ try {
     b.dit(JSON.stringify(await lignesDe(seul)) === '["REP-01"]', 'qui pose REP-01, pas le pack',
       JSON.stringify(await lignesDe(seul)));
 
+    /* Plus tard, le décata est programmé sur ce même dossier. Ni REP-08 (pas
+       de sonde) ni le pack (Stage 1 déjà sur REP-01) ne tiennent : c'est à
+       trancher. La ligne REP-01 faisait passer le pack pour facturer le
+       catalyseur : 0 bandeau, 0 bouton, pastille verte « Sur une ligne du
+       dossier » — 250 € perdus sans rien dire. */
+    await programmer(seul, ['cata']);
+    await aller(banc, '/tarifs');
+    await aller(banc, '/dossier/' + seul);
+    const apres = page.locator('#app .bandeau--alerte');
+    const texteApres = (await apres.count()) ? (await apres.first().innerText()).replace(/\s+/g, ' ') : '';
+    b.dit(/Catalyseur/.test(texteApres) && /Pack Stage 1 \+ décata/.test(texteApres)
+      && /Retrait catalyseur/.test(texteApres),
+    'REP-01 posé puis décata : le catalyseur est à trancher dans l’alerte', texteApres.slice(0, 160));
+    b.dit(await bouton.count() === 0, 'sans bouton');
+    const pastilles = await page.locator('#app .pastille[title]', { hasText: /^Catalyseur/ })
+      .evaluateAll(els => els.map(el => el.className + ' « ' + el.title + ' »'));
+    b.dit(pastilles.length > 0 && pastilles.every(t => !/pastille--ok/.test(t)),
+      'et la pastille du catalyseur n’est pas verte', JSON.stringify(pastilles));
+
     /* Un Stage 1 + décata : le pack, une seule ligne. */
     await aller(banc, '/dossier/' + complet);
     if (await bouton.count()) { await bouton.first().click(); await page.waitForTimeout(400); }

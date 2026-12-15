@@ -539,7 +539,47 @@ export function programmesDuDossier(etat, dossier, ctx) {
 
   return cles.map(cle => {
     const def = MODIFICATIONS_ELECTRO[cle];
-    const { presta, enConcurrence } = choix.get(cle);
+    let { presta, enConcurrence } = choix.get(cle);
+    let facture = !aFacturer.includes(cle);
+
+    if (!facture && presta) {
+      /* Le drapeau se décide par PRESTATION quand on en connaît une : ses
+         programmes sont facturés ensemble ou pas du tout, puisqu'ils tiennent
+         sur une seule ligne. Mais seulement sur les lignes qui ne viennent pas
+         d'une AUTRE prestation déclarée : celle-là a dit ce qu'elle facture,
+         et ce n'est pas ce programme (sinon il ne serait pas à facturer).
+         Le pack Stage 1 + décata posé ne facture pas la sonde lambda ; le
+         compter comme une ligne de REP-08 faisait passer la sonde pour
+         facturée, pastille verte, sans qu'aucune ligne ne la facture. */
+      const ailleurs = [];
+      const siennes = lignes.filter(l => {
+        const origine = l && l.prestationId && l.prestationId !== presta.id
+          ? catalogue.get(l.prestationId) : null;
+        if (!origine || !(origine.modifs || []).length) return true;
+        if ((origine.modifs || []).some(m => (presta.modifs || []).includes(m))
+          && !ailleurs.includes(origine)) ailleurs.push(origine);
+        return false;
+      });
+      facture = prestationFacturee(siennes, presta, [cle], catalogue);
+      /* Rien de la prestation sur les lignes, mais une autre ligne facture
+         déjà une partie de ce qu'elle facture : la poser facturerait le
+         catalyseur deux fois, ne rien dire laisserait la sonde gratuite.
+         Le choix est propre à ce dossier : il passe à trancher. */
+      if (!facture && ailleurs.length) {
+        enConcurrence = [presta].concat(ailleurs);
+        presta = null;
+      }
+    } else if (!facture) {
+      /* Sans prestation retenue, une ligne compte si elle vient d'une des
+         rivales (identifiant ou code), ou si son origine déclare CE
+         programme. La règle « par prestation » vaut pour LA prestation qui
+         facture, pas pour une candidate : appliquée à toutes les modifs du
+         pack, elle faisait d'une ligne REP-01 (Stage 1) la preuve que le
+         décata était facturé — l'alerte se taisait sur 250 €, pastille verte
+         « Sur une ligne du dossier ». */
+      facture = enConcurrence.some(p => lignes.some(l => ligneFacture(l, [cle], p, catalogue)));
+    }
+
     /* Le prix tel que la ligne sera posée : `ajouterPrestation` pré-remplit la
        remise de la fiche client, donc l'annoncer sans elle faisait promettre
        un montant que le dossier ne gagnait pas. */
@@ -557,14 +597,7 @@ export function programmesDuDossier(etat, dossier, ctx) {
       enConcurrence,
       declaree: estDeclaree(presta, cle),
       prix,
-      /* Le drapeau se décide par PRESTATION quand on en connaît une : ses
-         programmes sont facturés ensemble ou pas du tout, puisqu'ils tiennent
-         sur une seule ligne. Sans prestation identifiée, on retombe sur le
-         seul nom du programme — ou sur n'importe laquelle des déclarantes
-         quand on n'a pas su trancher : le pack posé facture bien le Stage 1. */
-      facture: !aFacturer.includes(cle) || (presta
-        ? prestationFacturee(lignes, presta, [cle], catalogue)
-        : enConcurrence.some(p => prestationFacturee(lignes, p, [cle], catalogue)))
+      facture
     };
   });
 }
