@@ -236,6 +236,22 @@ export const ETATS_INTERVENTION = {
   annule:  { nom: 'Annulée',     ton: 'neutre' }
 };
 
+/* --- Les devis que l'outil fait seul ------------------------------------- */
+
+/* Ce que l'outil sait d'une ligne qu'il a posée lui-même. Trois mots, et pas
+   un pourcentage : un garagiste n'a que faire de « 73 % », il veut savoir s'il
+   peut envoyer, s'il doit relire, ou s'il manque quelque chose. */
+export const CONFIANCES = {
+  sur:         { nom: 'Sûr',          ton: 'ok',     aide: 'Fait plusieurs fois sur ce moteur, avec cette pièce, à ce prix.' },
+  probable:    { nom: 'À relire',     ton: 'alerte', aide: 'Déjà vu, mais pas assez souvent, ou sur un moteur voisin, ou à un prix ancien.' },
+  a_completer: { nom: 'À compléter',  ton: 'danger', aide: 'L’outil sait quelle pièce il faut, pas encore laquelle pour ce moteur.' }
+};
+
+export const NIVEAUX_DEVIS_AUTO = {
+  je_valide:   { nom: 'Je valide chaque devis', aide: 'L’outil prépare les lignes ; une personne relit et crée le devis.' },
+  seul_si_sur: { nom: 'Seul quand c’est sûr',   aide: 'Quand toutes les lignes sont sûres, l’outil crée le devis lui-même et le laisse prêt à envoyer.' }
+};
+
 /* --- Parc ----------------------------------------------------------------- */
 export const TYPES_PLACE = {
   normale: { nom: 'Place ordinaire' },
@@ -343,6 +359,16 @@ export const REGLAGES_DEFAUT = {
   pasPlanning: 30,          // minutes par case
   dureeDefaut: 60,          // minutes proposées pour un nouveau créneau
   joursReservablesPro: 14,  // horizon de réservation ouvert aux confrères
+
+  /* --- les devis que l'outil fait seul ----------------------------------- */
+  devisAuto: {
+    /* « je_valide » : l'outil propose, une personne crée le devis.
+       « seul_si_sur » : quand chaque ligne est sûre, l'outil crée le devis
+       lui-même et le laisse prêt à envoyer. */
+    niveau: 'je_valide',
+    seuil: 3,               // fois qu'un même travail doit avoir été fait pour être « sûr »
+    ageMaxJours: 120        // au-delà, un prix appris est à revérifier
+  },
 
   /* --- le stock ----------------------------------------------------------- */
   stockAlerteDefaut: 1,     // seuil bas quand la pièce n'en fixe pas
@@ -480,6 +506,12 @@ export function nouveauVehicule(champs) {
     finition: '',
     energie: '',             // diesel | essence | hybride | electrique | gpl
     motorisation: '',        // « 2.0 HDi 136 »
+    /* Le code moteur — K9K, CAGA, DV6FC. C'est LUI qui dit quel filtre, quelle
+       huile et combien de litres : deux Clio de la même année peuvent avoir
+       deux moteurs, et deux voitures de marques différentes le même. La
+       mémoire des prestations apprend par code moteur d'abord ; sans lui, elle
+       retombe sur la motorisation, qui est moins sûre. */
+    codeMoteur: '',
     cylindree: '',
     puissanceCh: null,
     puissanceFisc: null,
@@ -531,6 +563,11 @@ export function nouveauDossier(champs) {
     notes: [],               // [{ id, quand, qui, texte }]
     devisIds: [],
     factureId: null,
+    /* Né d'un devis express, le client n'a encore rien accepté : ses pièces
+       sont au panier mais ne sont pas des commandes à passer, il ne prend
+       pas de stock, et il n'apprend rien à l'outil. Tombe à l'accord du
+       client, ou dès que le travail commence. */
+    demandeDePrix: false,
     archive: false,
     cree: Date.now(),
     maj: Date.now()
@@ -552,6 +589,18 @@ export function nouvelleLigne(champs) {
     pieceId: null,           // si la ligne sort du stock
     prestationId: null,      // si elle vient du catalogue
     sortieFaite: false,      // la pièce a-t-elle vraiment été décomptée ?
+    /* La ligne de prestation que cette pièce sert : le filtre et l'huile
+       servent la vidange. C'est ce lien qui permet à l'outil d'apprendre
+       QUELLES pièces vont avec QUELLE prestation, au lieu de tout mélanger
+       quand un même dossier porte une vidange et des plaquettes. */
+    pour: null,
+    /* Ce que la pièce a coûté au garage, quand elle a été achetée pour ce
+       dossier. Sans lui, la marge d'une pièce commandée hors stock — souvent
+       la plus grosse — était invisible. */
+    prixAchat: null,
+    /* Posée par l'outil, pas par une main : « sur », « probable » ou
+       « a_completer ». L'écran le dit, pour qu'on sache ce qu'on relit. */
+    auto: null,
     fait: false,             // le technicien a coché « c'est fait »
     /* Pas homologué pour la voie publique. Recopié depuis la prestation au
        moment où la ligne est posée, parce que c'est la LIGNE qui part sur le
@@ -937,6 +986,17 @@ export function normaliser(e) {
   if (!Array.isArray(e.reglages.joursOuvres) || !e.reglages.joursOuvres.length) {
     e.reglages.joursOuvres = [1, 2, 3, 4, 5, 6];
   }
+  {
+    /* Les devis automatiques : une forme sûre, quoi qu'ait laissé une vieille
+       sauvegarde ou une main sur la console. */
+    const da = e.reglages.devisAuto && typeof e.reglages.devisAuto === 'object'
+      ? e.reglages.devisAuto : {};
+    e.reglages.devisAuto = {
+      niveau: NIVEAUX_DEVIS_AUTO[da.niveau] ? da.niveau : 'je_valide',
+      seuil: Math.min(20, Math.max(1, Math.round(Number(da.seuil) || 3))),
+      ageMaxJours: Math.min(730, Math.max(7, Math.round(Number(da.ageMaxJours) || 120)))
+    };
+  }
 
   /* Modèle 3 : le code à l'ouverture était demandé par défaut, et quelqu'un
      qui l'oubliait n'avait aucune porte de sortie. Le réglage passe à « non »
@@ -974,6 +1034,10 @@ export function normaliser(e) {
     if (!v.ecu || typeof v.ecu !== 'object') v.ecu = { marque: '', type: '', hw: '', sw: '', protocole: '' };
     if (!Array.isArray(v.photos)) v.photos = [];
     if (typeof v.archive !== 'boolean') v.archive = false;
+    /* Un code moteur s'écrit en capitales, sans espaces doublés : « k9k 608 »
+       et « K9K  608 » sont le même moteur, et la mémoire des prestations doit
+       les reconnaître comme tels. */
+    v.codeMoteur = codeMoteurNet(v.codeMoteur);
   });
 
   /* --- les dossiers ------------------------------------------------------- */
@@ -990,6 +1054,7 @@ export function normaliser(e) {
     if (!Array.isArray(d.devisIds)) d.devisIds = [];
     if (typeof d.remiseGlobale !== 'number') d.remiseGlobale = 0;
     if (typeof d.archive !== 'boolean') d.archive = false;
+    if (typeof d.demandeDePrix !== 'boolean') d.demandeDePrix = false;
     d.lignes.forEach(l => normaliserLigne(l));
     /* Une place occupée par un dossier rendu n'a plus lieu d'être : le
        véhicule est parti, la place est libre. */
@@ -1174,7 +1239,15 @@ function normaliserLigne(l) {
      pastille vide sur une ligne de main-d'œuvre. */
   if (l.type !== 'piece' || !ETATS_COMMANDE[l.commande]) l.commande = null;
   if (!l.commande) { l.fournisseurId = null; l.attendueLe = null; l.commandeLe = null; l.recueLe = null; }
+  if (typeof l.pour !== 'string' || !l.pour) l.pour = null;
+  if (typeof l.prixAchat !== 'number' || !isFinite(l.prixAchat) || l.prixAchat < 0) l.prixAchat = null;
+  if (!CONFIANCES[l.auto]) l.auto = null;
   return l;
+}
+
+/** « k9k  608 » → « K9K 608 ». */
+export function codeMoteurNet(texte) {
+  return String(texte || '').trim().replace(/\s+/g, ' ').toUpperCase();
 }
 
 /** Le plus grand numéro déjà attribué dans une collection. */

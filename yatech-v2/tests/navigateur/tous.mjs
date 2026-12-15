@@ -16,11 +16,12 @@ import { dirname, join } from 'node:path';
 const ICI = dirname(fileURLToPath(import.meta.url));
 
 const SUITES = [
-  ['ecrans', 'les 23 écrans s’ouvrent et tiennent dans la page'],
+  ['ecrans', 'les 25 écrans s’ouvrent et tiennent dans la page'],
   ['telephone', 'l’outil dans la main, debout dans l’atelier'],
   ['confrere', 'l’aller-retour avec un garage confrère'],
   ['argent', 'un prix, trois écrans, le même montant'],
   ['electro-facture', 'ce qui est programmé finit sur la facture, et la TVA ne bouge plus'],
+  ['devis-express', 'une plaque, une prestation : le devis, et ce que l’outil ne sait pas'],
   ['donnees', 'ce qui ne doit jamais se perdre'],
   ['solidite', 'ce qui casse quand la réalité ne coopère pas'],
   ['echelle', 'le garage dans cinq ans : 10 000 fiches'],

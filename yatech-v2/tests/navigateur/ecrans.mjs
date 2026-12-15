@@ -1,5 +1,5 @@
 /* ==========================================================================
-   YATECH — essai : les 23 écrans s'ouvrent et tiennent dans la page
+   YATECH — essai : les 25 écrans s'ouvrent et tiennent dans la page
    --------------------------------------------------------------------------
    C'est le filet le plus large du projet. Il ne juge pas le détail d'un
    écran : il vérifie qu'aucun ne s'ouvre en panne, qu'aucun ne déborde de la
@@ -33,6 +33,7 @@ try {
     ['/clients', 'Clients'],
     ['/vehicules', 'Véhicules'],
     ['/devis', 'Devis'],
+    ['/devis-express', 'Devis express'],
     ['/factures', 'Factures'],
     ['/tarifs', 'Tarifs'],
     ['/stock', 'Stock'],
@@ -41,6 +42,7 @@ try {
     ['/reglages', 'Réglages'],
     ['/reglages/alertes', 'Réglages → Alertes'],
     ['/reglages/confreres', 'Réglages → Confrères'],
+    ['/reglages/devisauto', 'Réglages → Devis automatiques'],
     ['/dossier/' + premier('dossiers'), 'Dossier'],
     ['/client/' + premier('clients'), 'Client'],
     ['/vehicule/' + premier('vehicules'), 'Véhicule'],

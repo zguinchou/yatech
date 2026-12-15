@@ -282,7 +282,9 @@ export function lireEmplacement(code) {
 export function reservations(e) {
   const m = new Map();
   for (const d of e.dossiers || []) {
-    if (d.archive || !ETAPES_OUVERTES.includes(d.etape)) continue;
+    /* Une demande de prix ne prend rien au rayon : le client n'a pas dit
+       oui, et la plupart ne rappellent jamais. */
+    if (d.archive || d.demandeDePrix || !ETAPES_OUVERTES.includes(d.etape)) continue;
     for (const l of d.lignes || []) {
       if (l.type !== 'piece' || !l.pieceId || l.sortieFaite) continue;
       m.set(l.pieceId, (m.get(l.pieceId) || 0) + nombre(l.qte, 0));
@@ -426,6 +428,10 @@ export function commandesEnCours(e) {
     if (d.archive || !ETAPES_OUVERTES.includes(d.etape)) continue;
     for (const l of lignesCommandees(d)) {
       if (l.commande === 'recue') continue;
+      /* Le panier d'une demande de prix attend l'accord du client : ce
+         n'est pas une commande à passer lundi. Ce qui a été commandé quand
+         même, en revanche, est un vrai achat en route. */
+      if (d.demandeDePrix && l.commande === 'a_commander') continue;
       sortie.push({
         dossier: d, ligne: l,
         fournisseur: l.fournisseurId ? fournisseur(e, l.fournisseurId) : null,

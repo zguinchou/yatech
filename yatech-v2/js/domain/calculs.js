@@ -307,6 +307,20 @@ export function margeDocument(doc, ctx, pieces) {
 /** Copie les lignes d'un dossier vers un devis ou une facture. La copie est
  *  franche : modifier le dossier ensuite ne doit pas réécrire un devis déjà
  *  envoyé au client. */
+/* Ce qui, sur une ligne, dit où en est l'ACHAT de la pièce. Ça vit dans le
+   dossier, pas dans le devis : un devis n'achète rien. Recopié dans un devis
+   puis ramené au dossier à l'accord, cet état écrasait celui du dossier — et
+   une pièce commandée entre-temps redevenait « à commander ». */
+export const CHAMPS_ACHAT = ['commande', 'commandeLe', 'attendueLe', 'recueLe'];
+
+/** Les lignes d'un devis : celles du dossier, figées, sans l'état d'achat. */
+export function lignesDeDevis(lignes) {
+  return figerLignes(lignes).map(l => {
+    for (const k of CHAMPS_ACHAT) l[k] = null;
+    return l;
+  });
+}
+
 export function figerLignes(lignes) {
   return (lignes || []).map(l => Object.assign({}, l, {
     /* On garde le lien vers la pièce et la prestation : c'est ce qui permet

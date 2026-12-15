@@ -24,7 +24,8 @@ import * as act from '../domain/actions.js';
 import {
   ROLES, ETAPES, TYPES_PLACE, OUTILS_ELECTRO,
   apercuNumero, nouvelUtilisateur, normaliser, neuf, estUneSauvegarde,
-  FAMILLES_ALERTE } from '../domain/schema.js';
+  FAMILLES_ALERTE, NIVEAUX_DEVIS_AUTO } from '../domain/schema.js';
+import { reglageAuto, ceQueJeSais } from '../domain/recettes.js';
 import { enTete, champ, tete, menuEnvoi } from '../ui/widgets.js';
 import { appliquerApparence, MENU } from '../coque.js';
 import { prestationsAuTemps } from '../domain/grille.js';
@@ -79,6 +80,7 @@ const SECTIONS = [
   { cle: 'parc',         nom: 'Parc',         icone: 'parc',     peindre: sectionParc },
   { cle: 'planning',     nom: 'Planning',     icone: 'planning', peindre: sectionPlanning },
   { cle: 'stock',        nom: 'Stock',        icone: 'stock',    peindre: sectionStock },
+  { cle: 'devisauto',    nom: 'Devis automatiques', icone: 'fusee', peindre: sectionDevisAuto },
   { cle: 'electronique', nom: 'Électronique', icone: 'puce',     peindre: sectionElectronique },
   { cle: 'confreres',    nom: 'Confrères',    icone: 'pro',      peindre: sectionConfreres },
   { cle: 'alertes',      nom: 'Alertes',      icone: 'cloche',   peindre: sectionAlertes,   pourTous: true },
@@ -1091,6 +1093,88 @@ function sectionStock(ctx) {
         aide: 'Délai conseillé entre deux inventaires. 0 = pas de rappel.', taille: 's'
       })
     ])
+  ]);
+}
+
+/* ==========================================================================
+   DEVIS AUTOMATIQUES
+   --------------------------------------------------------------------------
+   Ce que l'outil a le droit de faire seul, et ce qu'il sait déjà faire. Les
+   deux vont ensemble : on ne lâche la bride qu'à un outil dont on voit ce
+   qu'il a appris.
+   ========================================================================== */
+
+function sectionDevisAuto(ctx, refaire) {
+  const e = ctx.etat;
+  const lecture = !estPatron(ctx);
+  const regl = reglageAuto(e);
+  const sait = ceQueJeSais(e);
+
+  /* Le réglage vit dans un objet : on réécrit l'objet entier, la
+     normalisation se charge des bornes au prochain chargement — et on borne
+     ici aussi pour que l'écran ne montre jamais une valeur qui n'aura pas
+     cours. */
+  const changer = (quoi, champs) => {
+    maj('Réglage : ' + quoi, (etat) => {
+      etat.reglages.devisAuto = Object.assign({}, reglageAuto(etat), champs);
+    });
+    refaire();
+  };
+  const borne = (v, min, max, defaut) => {
+    const n = Math.round(nombre(v, defaut));
+    return Math.min(max, Math.max(min, n || defaut));
+  };
+
+  return h('div.pile', [
+    panneau('Ce que l’outil a le droit de faire', [
+      ligne('Autonomie',
+        NIVEAUX_DEVIS_AUTO[regl.niveau].aide,
+        segments(Object.keys(NIVEAUX_DEVIS_AUTO).map(k => ({ valeur: k, texte: NIVEAUX_DEVIS_AUTO[k].nom })),
+          regl.niveau, (v) => changer('autonomie des devis', { niveau: v }), lecture), 'l'),
+      reglage(ctx, {
+        titre: 'Sûr à partir de', type: 'nombre', unite: 'fois', taille: 's',
+        aide: 'Combien de fois une prestation doit avoir été faite sur le même moteur, '
+          + 'avec les mêmes pièces, avant que l’outil la dise « sûre ».',
+        lire: () => regl.seuil,
+        convertir: (v) => borne(v, 1, 20, 3),
+        ecrire: (etat, v) => { etat.reglages.devisAuto = Object.assign({}, reglageAuto(etat), { seuil: v }); },
+        apres: () => refaire()
+      }),
+      reglage(ctx, {
+        titre: 'Un prix reste bon pendant', type: 'nombre', unite: 'jours', taille: 's',
+        aide: 'Passé ce délai, un prix repris d’un ancien dossier est marqué « à revérifier ». '
+          + 'Les prix du stock, eux, sont toujours ceux d’aujourd’hui.',
+        lire: () => regl.ageMaxJours,
+        convertir: (v) => borne(v, 7, 730, 120),
+        ecrire: (etat, v) => { etat.reglages.devisAuto = Object.assign({}, reglageAuto(etat), { ageMaxJours: v }); },
+        apres: () => refaire()
+      })
+    ], 'L’outil apprend de chaque dossier livré ou facturé : quelles pièces pour quelle '
+      + 'prestation, sur quel moteur, à quel prix. Il ne commande rien et n’envoie rien seul : '
+      + 'il prépare, et met au panier ce qui manque au stock.'),
+
+    panneau('Ce que l’outil sait déjà', [
+      h('div.rang.reglages-sait', [
+        h('div', [h('b.num', String(sait.dossiers)), h('div.minus.faible', sait.dossiers > 1 ? 'dossiers lus' : 'dossier lu')]),
+        h('div', [h('b.num', String(sait.moteurs)), h('div.minus.faible', sait.moteurs > 1 ? 'moteurs' : 'moteur')]),
+        h('div', [h('b.num', String(sait.recettes)), h('div.minus.faible', sait.recettes > 1 ? 'recettes' : 'recette')]),
+        h('div', [h('b.num', String(sait.sures)), h('div.minus.faible', sait.sures > 1 ? 'sûres' : 'sûre')])
+      ]),
+      sait.liste.length
+        ? h('div.pile-s', sait.liste.slice(0, 30).map(r => h('div.rang.reglages-recette', [
+            h('div.grandit', [
+              h('div.gras.coupe', r.prestation),
+              h('div.minus.faible.coupe', r.moteur + ' · ' + pluriel(r.fois, 'fois', 'fois'))
+            ]),
+            r.sure
+              ? h('span.pastille.pastille--ok', 'Sûre')
+              : h('span.pastille.pastille--alerte', 'Encore ' + pluriel(r.manque, 'fois', 'fois'))
+          ])))
+        : h('p.petit.faible', 'Rien encore : la première vidange livrée sera la première leçon. '
+          + 'Pensez à noter le code moteur des voitures — c’est lui qui décide des pièces.'),
+      sait.liste.length > 30 ? h('p.minus.faible', '… et ' + (sait.liste.length - 30) + ' autres.') : null
+    ], 'Une recette, c’est une prestation sur un moteur. Elle devient sûre à '
+      + pluriel(sait.seuil, 'fois', 'fois') + '.')
   ]);
 }
 

@@ -119,7 +119,9 @@ export function peindre(ctx) {
             + fmt.euros(enJeu, { sansCentimes: true }) + ' en jeu'
           : 'Aucun devis en attente de réponse',
         actions: [
-          h('button.bt.bt--fort', {
+          h('a.bt.bt--fort', { href: '#/devis-express' },
+            [icone('fusee'), h('span', 'Devis express')]),
+          h('button.bt.bt--contour', {
             type: 'button',
             onclick: () => nouveauDossierModale(e, refaireTout)
           }, [icone('plus'), h('span', 'Nouveau dossier')]),

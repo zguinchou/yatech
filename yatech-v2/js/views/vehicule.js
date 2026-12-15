@@ -295,6 +295,7 @@ function carteIdentite(e, v) {
     paire('VIN', v.vin ? h('span.num', v.vin) : null),
     paire('Énergie', ENERGIES[v.energie] || v.energie),
     paire('Motorisation', v.motorisation),
+    paire('Code moteur', v.codeMoteur ? h('span.num', v.codeMoteur) : null),
     paire('Cylindrée', v.cylindree),
     paire('Puissance', [
       v.puissanceCh ? fmt.nb(v.puissanceCh) + ' ch' : '',

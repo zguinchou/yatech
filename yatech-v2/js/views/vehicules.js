@@ -21,7 +21,7 @@ import {
   plaqueNue, plaqueJolie, vinValide, nu, par, attend, surligne, unique, nombre, pluriel
 } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
-import { nouveauVehicule, PROTOCOLES } from '../domain/schema.js';
+import { nouveauVehicule, PROTOCOLES, codeMoteurNet } from '../domain/schema.js';
 import {
   enTete, champ, grilleChamps, plaque, barreRecherche, filtres, choixClient, plafonneur
 } from '../ui/widgets.js';
@@ -386,6 +386,11 @@ export function modaleVehicule(e, vehicule, apres, clientIdParDefaut) {
   const motorisation = champ({
     etiquette: 'Motorisation', valeur: v.motorisation || '', exemple: '1.6 BlueHDi 120'
   });
+  const codeMoteur = champ({
+    etiquette: 'Code moteur', valeur: v.codeMoteur || '', exemple: 'K9K 608',
+    aide: 'Gravé sur le bloc ou dans la base constructeur. C’est lui qui décide '
+      + 'des pièces : les devis express s’en servent pour apprendre.'
+  });
   const cylindree = champ({ etiquette: 'Cylindrée', valeur: v.cylindree || '', exemple: '1560 cm³' });
   const energie = champ({
     etiquette: 'Énergie', type: 'liste', valeur: v.energie || '',
@@ -495,7 +500,7 @@ export function modaleVehicule(e, vehicule, apres, clientIdParDefaut) {
       alerteDoublon,
       h('div.pile-s', [vin.noeud, alerteVin]),
       bloc('Le véhicule', [marque, modele, finition]),
-      bloc('Le moteur', [motorisation, cylindree, energie, puissanceCh, puissanceFisc, boite]),
+      bloc('Le moteur', [motorisation, codeMoteur, cylindree, energie, puissanceCh, puissanceFisc, boite]),
       bloc('Le reste', [couleur, dateMec, km, clefs]),
       h('details.vehicules-repli', [
         h('summary', [icone('puce', { taille: 16 }), h('span', 'Calculateur')]),
@@ -535,6 +540,7 @@ export function modaleVehicule(e, vehicule, apres, clientIdParDefaut) {
             modele: modele.lire(),
             finition: finition.lire(),
             motorisation: motorisation.lire(),
+            codeMoteur: codeMoteurNet(codeMoteur.lire()),
             cylindree: cylindree.lire(),
             energie: energie.lire(),
             puissanceCh: valeurOuRien(puissanceCh),

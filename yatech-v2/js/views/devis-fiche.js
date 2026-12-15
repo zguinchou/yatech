@@ -26,7 +26,7 @@ import { nombre, plaqueJolie } from '../core/util.js';
 import * as lit from '../domain/selecteurs.js';
 import * as act from '../domain/actions.js';
 import * as ebp from '../domain/ebp.js';
-import { totaux, contexteDe, figerLignes, verifierDocument } from '../domain/calculs.js';
+import { totaux, contexteDe, lignesDeDevis, verifierDocument } from '../domain/calculs.js';
 import { STATUTS_DEVIS } from '../domain/schema.js';
 import { editeurLignes } from '../ui/lignes.js';
 import {
@@ -651,7 +651,8 @@ function nouvelleVersion(ecran, dv, depuisCeDevis) {
   }
 
   const champs = depuisCeDevis ? {
-    lignes: figerLignes(dv.lignes),
+    /* Un devis n'achète rien : l'état de commande reste dans le dossier. */
+    lignes: lignesDeDevis(dv.lignes),
     remiseGlobale: dv.remiseGlobale,
     objet: dv.objet,
     motDuJour: dv.motDuJour,

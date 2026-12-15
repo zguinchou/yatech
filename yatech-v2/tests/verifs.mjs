@@ -510,7 +510,7 @@ groupe('L’accueil de chacun', () => {
     colonnesVisibles({ preferences: { accueil: { ordre: [], caches: ['attente'] } } }).length,
     defaut.length - 1);
   verifie('et les raccourcis d’origine',
-    raccourcisDe(null), ['dossier', 'appel', 'pensebete', 'planning']);
+    raccourcisDe(null), ['dossier', 'express', 'appel', 'pensebete', 'planning']);
 
   /* Ce qui est enregistré n'est jamais cru sur parole : une sauvegarde plus
      ancienne peut porter un bloc disparu, un doublon, ou en oublier un. */

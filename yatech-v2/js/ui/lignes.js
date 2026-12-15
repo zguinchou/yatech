@@ -21,7 +21,7 @@ import { icone } from '../core/icones.js';
 import { modale, menu } from '../core/ui.js';
 import * as fmt from '../core/fmt.js';
 import { nombre, attend, id, score } from '../core/util.js';
-import { TYPES_LIGNE, nouvelleLigne } from '../domain/schema.js';
+import { TYPES_LIGNE, nouvelleLigne, CONFIANCES } from '../domain/schema.js';
 import { ligneChiffree, totaux, prixPrestation, prixPiece } from '../domain/calculs.js';
 import * as lit from '../domain/selecteurs.js';
 import { champ, blocTotaux } from './widgets.js';
@@ -117,6 +117,25 @@ export function editeurLignes(o) {
       if (opts.surChangement) opts.surChangement(lignes, remiseGlobale);
     };
 
+    /* Une ligne posée par l'outil et pas encore sûre le dit, tant que
+       personne n'y a touché : c'est la liste de ce qu'il reste à relire. Le
+       premier geste sur la ligne la tient pour relue. */
+    const confiance = !lecture && l.auto && l.auto !== 'sur' ? CONFIANCES[l.auto] : null;
+    /* La pastille se touche : une ligne juste n'a rien à retaper pour être
+       dite relue. */
+    const pastille = confiance
+      ? h('button.pastille.pastille--' + confiance.ton + '.ligne__auto', {
+          type: 'button', title: confiance.aide + ' Toucher pour la marquer relue.',
+          'aria-label': confiance.nom + ' — marquer cette ligne comme relue',
+          onclick: () => { relue(); if (opts.surChangement) opts.surChangement(lignes, remiseGlobale); }
+        }, [h('span', confiance.nom), icone('croix', { taille: 11 })])
+      : null;
+    const relue = () => {
+      if (!l.auto) return;
+      l.auto = null;
+      if (pastille) pastille.remove();
+    };
+
     const design = h('div.ligne__design.pile-s', [
       lecture
         ? h('div', [
@@ -127,10 +146,10 @@ export function editeurLignes(o) {
         : h('input.saisie', {
             value: l.libelle || '',
             placeholder: 'Désignation',
-            oninput: (ev) => { l.libelle = ev.target.value; if (opts.surChangement) opts.surChangement(lignes, remiseGlobale); }
+            oninput: (ev) => { l.libelle = ev.target.value; relue(); if (opts.surChangement) opts.surChangement(lignes, remiseGlobale); }
           }),
-      !lecture && (l.ref || l.detail) ? h('div.minus.tres-faible.coupe',
-        [l.ref, l.detail].filter(Boolean).join(' — ')) : null
+      !lecture && (l.ref || l.detail || pastille) ? h('div.minus.tres-faible.coupe',
+        [pastille, [l.ref, l.detail].filter(Boolean).join(' — ')]) : null
     ]);
 
     const champQte = lecture
@@ -138,7 +157,7 @@ export function editeurLignes(o) {
       : h('input.saisie.saisie--num', {
           value: l.qte, inputmode: 'decimal', 'aria-label': 'Quantité',
           onfocus: (ev) => ev.target.select(),
-          oninput: (ev) => { l.qte = nombre(ev.target.value, 0); recalcule(); }
+          oninput: (ev) => { l.qte = nombre(ev.target.value, 0); relue(); recalcule(); }
         });
 
     const champPrix = lecture
@@ -146,7 +165,7 @@ export function editeurLignes(o) {
       : h('input.saisie.saisie--num', {
           value: l.prixHT, inputmode: 'decimal', 'aria-label': 'Prix unitaire HT',
           onfocus: (ev) => ev.target.select(),
-          oninput: (ev) => { l.prixHT = nombre(ev.target.value, 0); recalcule(); }
+          oninput: (ev) => { l.prixHT = nombre(ev.target.value, 0); relue(); recalcule(); }
         });
 
     const champRemise = lecture
@@ -246,6 +265,9 @@ export function editeurLignes(o) {
       actions: [
         { texte: 'Annuler', ton: 'contour' },
         { texte: 'Enregistrer', ton: 'fort', faire: () => {
+          /* Donner sa référence à une ligne « à compléter », c'est l'avoir
+             relue : la pastille s'en va. */
+          if (l.auto && ref.lire() !== (l.ref || '')) l.auto = null;
           l.ref = ref.lire(); l.detail = det.lire(); l.unite = unite.lire();
           peindre(); prevenir();
         } }
