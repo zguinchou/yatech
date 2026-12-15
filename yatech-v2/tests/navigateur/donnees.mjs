@@ -354,6 +354,69 @@ try {
   b.dit(auRedemarrage.length === 3, 'et au redémarrage, rien ne manque',
     'présents : ' + auRedemarrage.join(', '));
 
+  /* La connexion fermée, et une nouvelle ouverture qui ne répond plus
+     (Safari encore). Retenter la base dure alors jusqu'à quatre secondes ;
+     quand le tiroir de secours passait APRÈS, chaque écriture attendait ce
+     délai, même celle de la fermeture — et la page est gelée bien avant.
+     Le geste doit être à l'abri moins de 100 ms après qu'on a balayé l'appli :
+     au premier échec, une fois en secours, et quand une écriture est déjà
+     en vol. */
+  const fige = await banc.contexte.newPage();
+  await fige.goto(banc.adresse + 'index.html#/');
+  await pret(fige);
+  const aLAbri = await fige.evaluate(async () => {
+    const { maj, ecrire } = await import('/js/core/store.js');
+    const vraie = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (t, m) {
+      if (m === 'readwrite' && !window.__fermee) {
+        window.__fermee = true;
+        this.close();
+        IDBFactory.prototype.open = function () { return {}; };   // ne répond plus jamais
+      }
+      return vraie.call(this, t, m);
+    };
+    const auSecours = (x) => {
+      try { return (localStorage.getItem('yatech.etat') || '').includes('"' + x + '"'); }
+      catch (e) { return false; }
+    };
+    /* Combien de millisecondes avant que le client `x` soit dans le tiroir
+       de secours, après `signal` ; au-delà de 100, on n'attend plus. */
+    const delai = async (x, signal) => {
+      const t0 = performance.now();
+      signal();
+      while (performance.now() - t0 < 100) {
+        if (auSecours(x)) return Math.round(performance.now() - t0);
+        await new Promise(r => setTimeout(r, 5));
+      }
+      return auSecours(x) ? Math.round(performance.now() - t0) : 'absent';
+    };
+    const geste = (x) => maj('Facture émise', (e) => { e.clients.push({ id: x, nom: x }); });
+    const r = {};
+    /* 1. La base lâche au moment même où l'appli passe en arrière-plan. */
+    geste('fige-1');
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    r.premierEchec = await delai('fige-1', () => document.dispatchEvent(new Event('visibilitychange')));
+    /* 2. Déjà en secours : on attend la fin de la tentative, puis on balaie. */
+    await new Promise(res => setTimeout(res, 4500));
+    geste('fige-2');
+    r.enSecours = await delai('fige-2', () => window.dispatchEvent(new Event('pagehide')));
+    /* 3. Une écriture est en vol, encore à attendre la base, quand on balaie. */
+    await new Promise(res => setTimeout(res, 4500));
+    geste('fige-3');
+    ecrire();
+    await new Promise(res => setTimeout(res, 150));
+    geste('fige-4');
+    r.enVol = await delai('fige-4', () => window.dispatchEvent(new Event('pagehide')));
+    return r;
+  });
+  b.dit(typeof aLAbri.premierEchec === 'number',
+    'la base lâche à la fermeture : le geste est à l’abri tout de suite', JSON.stringify(aLAbri));
+  b.dit(typeof aLAbri.enSecours === 'number',
+    'en secours, la fermeture n’attend pas la base', JSON.stringify(aLAbri));
+  b.dit(typeof aLAbri.enVol === 'number',
+    'une écriture en vol ne retient pas le dernier geste', JSON.stringify(aLAbri));
+  await fige.close();
+
   /* --- 7. une écriture ratée reste en attente -------------------------- */
   b.groupe('Une écriture ratée reste à faire, et retrouve la base');
   /* Tablette pleine : l'écriture échoue. Avant, S.sale retombait à faux —

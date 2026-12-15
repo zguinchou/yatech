@@ -150,10 +150,14 @@ function rouvrir() {
 }
 
 /** Fait un travail sur la base ; s'il échoue, rouvre la connexion et retente
- *  une fois. Lève si la base ne répond toujours pas. */
-async function avecLaBase(travail) {
+ *  une fois. Lève si la base ne répond toujours pas.
+ *  `enAttendant` est appelé AVANT d'attendre la réouverture, qui peut durer
+ *  jusqu'à OUVERTURE_MAX_MS : ce qui ne peut pas attendre (mettre le travail
+ *  à l'abri) se fait là, pas après. */
+async function avecLaBase(travail, enAttendant) {
   try { return await travail(); }
   catch (e) {
+    if (enAttendant) enAttendant();
     await rouvrir();
     return travail();
   }
@@ -203,38 +207,69 @@ export async function lireEtat() {
   return deLaBase || deSecours;
 }
 
-/** Enregistre le document complet. Rend true si l'écriture a bien eu lieu. */
-export async function ecrireEtat(doc) {
-  /* La base d'abord, même en secours : si elle répond de nouveau (connexion
-     rouverte, place libérée), on y retourne et on sort du secours. */
-  if (baseConnue) {
-    try {
-      await avecLaBase(async () => {
-        const { t, magasin } = await transaction(TIROIR_ETAT, 'readwrite');
-        magasin.put(doc, CLE_ETAT);
-        magasin.put(Date.now(), CLE_QUAND);
-        await new Promise((ok, non) => {
-          t.oncomplete = ok;
-          t.onerror = () => non(t.error);
-          t.onabort = () => non(t.error || new Error('écriture abandonnée'));
-        });
-      });
-      modeSecours = false;
-      return true;
-    } catch (e) {
-      /* Quota dépassé, base fermée par le navigateur : on bascule en secours
-         plutôt que de perdre la saisie en cours. */
-      modeSecours = true;
-    }
-  }
+/**
+ * Écrit le document dans le tiroir de secours (localStorage), tout de suite,
+ * sans rien attendre. Rend true si le document y est.
+ *
+ * `quand` est l'heure où le document a été confié au stockage, pas celle où
+ * il atteint le tiroir : voir ecrireEtat().
+ */
+export function ecrireSecours(doc, quand = Date.now()) {
   try {
     localStorage.setItem(CLE_SECOURS, JSON.stringify(doc));
     /* La date après le document : si le document n'a pas pu s'écrire, on ne
        veut pas d'une date qui prétende le contraire. */
-    try { localStorage.setItem(CLE_SECOURS_QUAND, String(Date.now())); } catch (e2) {}
+    try { localStorage.setItem(CLE_SECOURS_QUAND, String(quand)); } catch (e2) {}
     return true;
   } catch (e) {
-    return false;   // plus de place nulle part : l'appelant doit le dire
+    return false;   // plus de place : l'appelant doit le dire
+  }
+}
+
+/*
+ * LE TIROIR DE SECOURS N'ATTEND PAS LA BASE.
+ *
+ * Quand la connexion lâche et qu'une nouvelle ouverture ne répond plus
+ * (Safari), retenter la base prend jusqu'à OUVERTURE_MAX_MS. Écrire le
+ * secours APRÈS, c'était faire attendre quatre secondes chaque écriture, même
+ * en secours, et même celle de la fermeture : on balaie l'appli, la page est
+ * gelée avant la fin du délai, et la facture qu'on venait d'émettre n'est
+ * nulle part. Le secours s'écrit donc AVANT d'attendre : dès l'entrée quand
+ * on y est déjà, au premier échec sinon.
+ *
+ * Les deux tiroirs portent la MÊME date, celle de l'entrée ici. Si la base
+ * répond ensuite, elle gagne l'égalité dans lireEtat() — c'est le même
+ * document. Et une écriture en vol qui n'atteint la base que plus tard ne
+ * prend pas une date plus fraîche qu'un document plus récent mis à l'abri
+ * entre-temps (voir la fermeture, dans store.js).
+ */
+/** Enregistre le document complet. Rend true si l'écriture a bien eu lieu. */
+export async function ecrireEtat(doc) {
+  const quand = Date.now();
+  if (!baseConnue) return ecrireSecours(doc, quand);
+
+  /* La base d'abord, même en secours : si elle répond de nouveau (connexion
+     rouverte, place libérée), on y retourne et on sort du secours. Mais en
+     secours, le document est à l'abri avant même de la retenter. */
+  let aLAbri = modeSecours ? ecrireSecours(doc, quand) : false;
+  try {
+    await avecLaBase(async () => {
+      const { t, magasin } = await transaction(TIROIR_ETAT, 'readwrite');
+      magasin.put(doc, CLE_ETAT);
+      magasin.put(quand, CLE_QUAND);
+      await new Promise((ok, non) => {
+        t.oncomplete = ok;
+        t.onerror = () => non(t.error);
+        t.onabort = () => non(t.error || new Error('écriture abandonnée'));
+      });
+    }, () => { if (!aLAbri) aLAbri = ecrireSecours(doc, quand); });
+    modeSecours = false;
+    return true;
+  } catch (e) {
+    /* Quota dépassé, base fermée par le navigateur : on reste en secours
+       plutôt que de perdre la saisie en cours. */
+    modeSecours = true;
+    return aLAbri || ecrireSecours(doc, quand);
   }
 }
 

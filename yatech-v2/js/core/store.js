@@ -399,7 +399,18 @@ function brancherFermeture() {
     /* D'abord faire entrer dans l'état ce qui n'est encore que dans le champ :
        sinon on enregistre une version sans le texte qu'on vient d'écrire. */
     viderLeChampActif();
-    if (S.sale) { planifierEcriture.annule(); ecrire(); }
+    if (!S.sale) return;
+    planifierEcriture.annule();
+    /* Une écriture déjà en vol fait attendre celle-ci : ecrire() rend sa
+       promesse, et le document courant ne part qu'à la fin. Or elle peut
+       durer plusieurs secondes — la base fermée, sa réouverture qui ne
+       répond plus — et la page est gelée bien avant : le dernier geste
+       n'était nulle part. On le met donc tout de suite dans le tiroir de
+       secours. Sa date est plus récente que celle de l'écriture en vol (db.js
+       date à l'entrée) : au redémarrage, c'est lui qui gagne, à moins que la
+       base n'ait reçu mieux depuis. */
+    if (ecritureEnCours) base.ecrireSecours(S.etat);
+    ecrire();
   };
   window.addEventListener('pagehide', vite);
   window.addEventListener('beforeunload', vite);
