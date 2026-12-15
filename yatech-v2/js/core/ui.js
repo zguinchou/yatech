@@ -79,9 +79,11 @@ const ouvertes = [];
 
 /**
  * Ouvre une fenêtre.
- * @param {object} o { titre, corps, actions, taille, surFermeture, sansCroix }
+ * @param {object} o { titre, corps, actions, taille, surFermeture, sansCroix, jetable }
  *   `corps`   : un nœud, un tableau de nœuds, ou une fonction (api) => nœud
  *   `actions` : tableau de boutons du bas [{ texte, ton, faire, ferme }]
+ *   `jetable` : fenêtre de choix sans rien à garder — Échap, le voile et le
+ *               glissement la ferment même après une recherche tapée
  * @returns {object} { fermer, noeud, corps }
  */
 export function modale(o) {
@@ -167,29 +169,50 @@ export function modale(o) {
    * ignoré et on dit pourquoi — fermer sans enregistrer reste possible, mais
    * il faut le vouloir et appuyer sur le bouton qui le dit.
    */
-  const valeursDeDepart = new Map();
-  function noterLesValeurs() {
-    valeursDeDepart.clear();
-    for (const champ of boite.querySelectorAll('input, textarea, select')) {
-      valeursDeDepart.set(champ, champ.type === 'checkbox' || champ.type === 'radio'
-        ? String(champ.checked) : String(champ.value));
-    }
-  }
+  /* On guette la FRAPPE, pas une photo des champs prise à l'ouverture. La
+     photo ratait tout champ posé après coup : dans « Nouveau dossier », la
+     demande du client n'apparaît qu'une fois le client choisi, et ce qu'on y
+     tapait partait sur Échap ou un toucher du voile, sans un mot. Seul un
+     événement isTrusted vient d'une main : les valeurs que l'écran pose
+     lui-même (le kilométrage du véhicule choisi) ne comptent pas.
+     Chaque champ touché garde la valeur qu'il avait avant sa première frappe,
+     relevée quand il a pris la main : tapé puis tout effacé, il n'y a plus
+     rien à garder, et la fenêtre se ferme comme si de rien n'était. */
+  const valeurDe = (champ) => champ.type === 'checkbox' || champ.type === 'radio'
+    ? String(champ.checked) : String(champ.value);
+  const auFocus = new WeakMap();
+  const touches = new Map();      // champ → valeur avant la première frappe
+  boite.addEventListener('focusin', (e) => {
+    if (e.target.matches('input, textarea, select')) auFocus.set(e.target, valeurDe(e.target));
+  });
+  const noterFrappe = (e) => {
+    const champ = e.target;
+    if (!e.isTrusted || touches.has(champ) || !champ.matches('input, textarea, select')) return;
+    /* Une case cochée sans avoir pris la main (iPhone) : sa valeur d'avant
+       est l'inverse. Pour le reste, faute de mieux, on la tient pour changée. */
+    touches.set(champ, auFocus.has(champ) ? auFocus.get(champ)
+      : champ.type === 'checkbox' ? String(!champ.checked) : null);
+  };
+  boite.addEventListener('input', noterFrappe);
+  boite.addEventListener('change', noterFrappe);
   function aDeLaSaisie() {
-    for (const [champ, depart] of valeursDeDepart) {
+    for (const [champ, depart] of touches) {
+      /* Un champ démonté n'est plus à l'écran : la recherche de « Nouveau
+         dossier », remplacée par le client qu'elle a servi à trouver. */
       if (!champ.isConnected) continue;
-      const vu = champ.type === 'checkbox' || champ.type === 'radio'
-        ? String(champ.checked) : String(champ.value);
-      if (vu !== depart) return true;
+      if (depart === null || valeurDe(champ) !== depart) return true;
     }
     return false;
   }
-  /* Après la peinture, pour que les valeurs posées par l'écran soient là. */
-  requestAnimationFrame(noterLesValeurs);
 
   function fermerSiRienDeTape() {
     if (opts.collante === true) return;
-    if (!aDeLaSaisie()) { fermer(null); return; }
+    /* Une fenêtre de choix (« Stock », « Catalogue ») n'a rien à protéger :
+       son champ de recherche ne sert qu'à filtrer, et le compter comme une
+       saisie refusait Échap dès qu'on avait tapé un mot. On ne retire pas
+       pour autant TOUS les champs de recherche de la garde : celui de
+       « Nouveau dossier » pré-remplit le nouveau client. */
+    if (opts.jetable === true || !aDeLaSaisie()) { fermer(null); return; }
     message('Vous avez commencé à saisir. Utilisez un bouton de la fenêtre pour '
       + 'fermer — votre saisie reste là.');
   }
@@ -273,9 +296,14 @@ function glisserPourFermer(boite, fermer) {
     if (depart === null) return;
     boite.style.transition = '';
     /* Un tiers de la hauteur : en dessous, c'était un geste de défilement. */
-    if (delta > boite.offsetHeight / 3) fermer();
-    else boite.style.transform = '';
+    const loin = delta > boite.offsetHeight / 3;
+    /* La feuille revient en place AVANT qu'on demande la fermeture : la
+       fermeture peut être refusée (quelque chose de tapé), et la feuille
+       restait alors à moitié sortie, les boutons du pied sous le bord de
+       l'écran, la croix — qui jette tout — seule à portée du pouce. */
+    boite.style.transform = '';
     depart = null;
+    if (loin) fermer();
   };
   poignee.addEventListener('touchend', fin);
   poignee.addEventListener('touchcancel', fin);

@@ -14,7 +14,7 @@
    vraiment — sur une souris, elles ne s'appliquent pas et l'essai mentirait.
    ========================================================================== */
 
-import { ouvrir, semer, aller, pret, bilan } from './base.mjs';
+import { ouvrir, semer, aller, pret, bilan, etat } from './base.mjs';
 
 const b = bilan('Téléphone');
 
@@ -221,6 +221,59 @@ try {
   } else {
     b.dit(false, 'un champ de recherche existe sur la liste des clients');
   }
+
+  b.groupe('Une feuille retenue au glissement revient en place');
+  /* Tirer la feuille vers le bas la ferme — sauf si l'on y a écrit : le
+     geste est alors refusé. Mais la feuille restait où le doigt l'avait
+     laissée, à plus d'un tiers de sa hauteur : « Annuler » et « Ouvrir le
+     dossier » sous le bord de l'écran, et la croix, qui jette tout, seule à
+     portée. Le vrai geste, par de vrais touchers. */
+  const cdp = await tactile.newCDPSession(page);
+  const vehicule = (await etat(page)).vehicules[0];
+  const glisser = async () => {
+    const tete = await page.locator('.modale__tete').boundingBox();
+    const haut = await page.evaluate(() => document.querySelector('.modale').offsetHeight);
+    const x = tete.x + tete.width / 2, y0 = tete.y + 10, y1 = y0 + haut * 0.6;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent',
+        { type: 'touchMove', touchPoints: [{ x, y: y0 + (y1 - y0) * i / 8 }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(400);
+  };
+  const ouvrirDepuisVehicule = async () => {
+    await aller(sousLaMain, '/vehicule/' + vehicule.id);
+    await page.getByRole('button', { name: 'Nouveau dossier' }).first().click();
+    await page.waitForSelector('.modale textarea');
+    await page.waitForTimeout(400);
+  };
+
+  await ouvrirDepuisVehicule();
+  await page.locator('.modale textarea').first().fill('Ça broute à froid, voyant orange');
+  await glisser();
+  const feuille = await page.evaluate(() => {
+    const m = document.querySelector('.modale');
+    if (!m) return null;
+    const pied = m.querySelector('.modale__pied').getBoundingClientRect();
+    return { transform: m.style.transform, piedBas: Math.round(pied.bottom), ecran: innerHeight };
+  });
+  b.dit(!!feuille, 'quelque chose de tapé : le glissement ne ferme pas');
+  b.dit(feuille && feuille.transform === '', 'la feuille revient en place',
+    feuille ? feuille.transform : '');
+  b.dit(feuille && feuille.piedBas <= feuille.ecran, 'les boutons du pied restent dans l’écran',
+    feuille ? 'pied jusqu’à ' + feuille.piedBas + 'px sur ' + feuille.ecran : '');
+  /* Un clic du DOM, pas du doigt : si la feuille est restée décalée, le
+     bouton est hors de l'écran, et l'essai suivant doit pouvoir partir. */
+  if (feuille) {
+    await page.locator('.modale button', { hasText: 'Annuler' }).last().evaluate((bt) => bt.click());
+    await page.waitForTimeout(400);
+  }
+
+  /* Rien de tapé : le glissement ferme, comme avant. */
+  await ouvrirDepuisVehicule();
+  await glisser();
+  b.dit(await page.locator('.modale').count() === 0, 'rien de tapé : le glissement ferme');
 
   b.groupe('Rien ne s’est cassé en chemin');
   b.dit(fautes.length === 0, 'aucune erreur sur les dix écrans au téléphone',
